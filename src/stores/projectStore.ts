@@ -12,12 +12,18 @@ import type {
   AdjustmentSettings,
   BackgroundSettings,
   ColorReductionSettings,
+  EditOutcome,
+  EditStrokeTool,
   ImageProcessingSettings,
   ImageSourceInfo,
   NoiseReductionLevel,
   PaletteColor,
 } from "../types/image";
-import { fitImageWithinArea, type DesignSize } from "../utils/geometry";
+import {
+  fitImageWithinArea,
+  type DesignSize,
+  type NormalizedPoint,
+} from "../utils/geometry";
 
 export interface PreviewSnapshot {
   revision: number;
@@ -39,6 +45,8 @@ interface ProjectState {
   importError: UiError | null;
   isProcessing: boolean;
   processingError: UiError | null;
+  canUndo: boolean;
+  canRedo: boolean;
   nextRequestId: number;
   activeRequestId: number;
 
@@ -54,10 +62,18 @@ interface ProjectState {
   setNoiseReduction: (level: NoiseReductionLevel) => void;
   resetSection: (section: SettingsSection) => void;
   runPreview: () => Promise<void>;
+  applyRegionSelection: (point: NormalizedPoint) => Promise<EditOutcome | null>;
+  applyEditStroke: (
+    tool: EditStrokeTool,
+    brushSize: number,
+    points: NormalizedPoint[],
+  ) => Promise<EditOutcome | null>;
+  undoEdit: () => Promise<EditOutcome | null>;
+  redoEdit: () => Promise<EditOutcome | null>;
 }
 
 /**
- * Estado del flujo de preparación (no persistido).
+ * Estado del flujo de procesamiento (no persistido).
  *
  * Coordina la imagen importada, el bastidor, los ajustes y la vista previa.
  * La imagen codificada nunca se guarda aquí: solo la referencia `sourceId`
@@ -66,8 +82,44 @@ interface ProjectState {
  * Las peticiones de vista previa llevan un `requestId` creciente. Una
  * respuesta que no corresponde a la petición activa se ignora, de modo que un
  * resultado lento y obsoleto nunca reemplaza una vista previa más reciente.
+ *
+ * Las ediciones de máscara (regiones, trazos, deshacer y rehacer) se encadenan
+ * en una cola para aplicarse en el orden en que el usuario las realizó. Cada
+ * edición confirmada actualiza el historial del backend y dispara una nueva
+ * vista previa sin bloquear la interfaz.
  */
-export const useProjectStore = create<ProjectState>()((set, get) => ({
+export const useProjectStore = create<ProjectState>()((set, get) => {
+  let editQueue: Promise<void> = Promise.resolve();
+
+  function scheduleEdit(
+    task: (sourceId: string) => Promise<EditOutcome>,
+  ): Promise<EditOutcome | null> {
+    const sourceId = get().source?.sourceId;
+    if (!sourceId) return Promise.resolve(null);
+
+    const run = editQueue.then(async (): Promise<EditOutcome | null> => {
+      if (get().source?.sourceId !== sourceId) return null;
+      try {
+        const result = await task(sourceId);
+        if (get().source?.sourceId !== sourceId) return null;
+        set({ canUndo: result.canUndo, canRedo: result.canRedo });
+        void get().runPreview();
+        return result;
+      } catch (error) {
+        if (get().source?.sourceId !== sourceId) return null;
+        set({ processingError: toUiError(error) });
+        return null;
+      }
+    });
+
+    editQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  return {
   source: null,
   selectedHoopId: null,
   designSize: null,
@@ -77,6 +129,8 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
   importError: null,
   isProcessing: false,
   processingError: null,
+  canUndo: false,
+  canRedo: false,
   nextRequestId: 0,
   activeRequestId: 0,
 
@@ -98,6 +152,8 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
       importError: null,
       isProcessing: false,
       processingError: null,
+      canUndo: false,
+      canRedo: false,
       activeRequestId: 0,
     });
   },
@@ -117,6 +173,8 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
       isImporting: false,
       isProcessing: false,
       processingError: null,
+      canUndo: false,
+      canRedo: false,
       activeRequestId: 0,
     });
   },
@@ -217,4 +275,21 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
       set({ isProcessing: false, processingError: toUiError(error) });
     }
   },
-}));
+
+  applyRegionSelection: (point) => {
+    const settings = get().settings;
+    return scheduleEdit((sourceId) =>
+      imageService.selectRegion(sourceId, point.x, point.y, settings),
+    );
+  },
+
+  applyEditStroke: (tool, brushSize, points) =>
+    scheduleEdit((sourceId) =>
+      imageService.applyEditStroke(sourceId, tool, brushSize, points),
+    ),
+
+  undoEdit: () => scheduleEdit((sourceId) => imageService.undoEdit(sourceId)),
+
+  redoEdit: () => scheduleEdit((sourceId) => imageService.redoEdit(sourceId)),
+  };
+});

@@ -1,0 +1,500 @@
+import {
+  useEffect,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
+import { Link, Navigate, useNavigate } from "react-router";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Eraser,
+  Hand,
+  LassoSelect,
+  Paintbrush,
+  Redo2,
+  RotateCcw,
+  Undo2,
+} from "lucide-react";
+import { toast } from "sonner";
+
+import { isDefaultSettings, isDetailNeutral } from "../../domain/imageSettings";
+import { sampleImageColor } from "../../services/imageService";
+import { buildPreviewUrl } from "../../services/previewUrl";
+import { useProjectStore } from "../../stores/projectStore";
+import { toUiError } from "../../types/errors";
+import type { EditStrokeTool } from "../../types/image";
+import {
+  formatDimensionsPx,
+  formatImageFormat,
+  rgbToHex,
+} from "../../utils/format";
+import type { NormalizedPoint } from "../../utils/geometry";
+import BackgroundPanel from "./panels/BackgroundPanel";
+import ColorPanel from "./panels/ColorPanel";
+import DetailPanel from "./panels/DetailPanel";
+import TonePanel from "./panels/TonePanel";
+import PreviewCompare, {
+  type CanvasTool,
+  type PreviewViewMode,
+} from "./PreviewCompare";
+import { usePreviewRunner } from "./usePreviewRunner";
+import "./processing.css";
+
+type PanelTabId = "background" | "color" | "tone" | "detail";
+
+const PANEL_TABS: Array<{ id: PanelTabId; label: string }> = [
+  { id: "background", label: "Fondo" },
+  { id: "color", label: "Color" },
+  { id: "tone", label: "Tono" },
+  { id: "detail", label: "Detalle" },
+];
+
+const TOOL_OPTIONS: Array<{
+  id: CanvasTool;
+  label: string;
+  icon: typeof Hand;
+  title: string;
+}> = [
+  { id: "pan", label: "Mover", icon: Hand, title: "Desplazar la imagen ampliada" },
+  {
+    id: "region",
+    label: "Región",
+    icon: LassoSelect,
+    title: "Eliminar una región cerrada haciendo clic en ella",
+  },
+  { id: "erase", label: "Goma", icon: Eraser, title: "Pintar para volver transparente" },
+  {
+    id: "restore",
+    label: "Restaurar",
+    icon: Paintbrush,
+    title: "Pintar para recuperar los píxeles originales",
+  },
+];
+
+const BRUSH_SIZE_MIN = 1;
+const BRUSH_SIZE_MAX = 200;
+const DEFAULT_BRUSH_SIZE = 24;
+
+/**
+ * Paso 2 del flujo: procesamiento no destructivo de la imagen.
+ *
+ * Reúne la eliminación de fondo exterior, la selección de regiones interiores,
+ * la goma y la restauración manual, los ajustes de color, tono y detalle y el
+ * visor con zoom/pan. Todo se aplica en Rust sobre una copia derivada; el
+ * original nunca se modifica y las ediciones de máscara sobreviven a cualquier
+ * cambio de ajustes.
+ */
+export default function ProcessingStepPage() {
+  const navigate = useNavigate();
+  const source = useProjectStore((state) => state.source);
+  const settings = useProjectStore((state) => state.settings);
+  const preview = useProjectStore((state) => state.preview);
+  const isProcessing = useProjectStore((state) => state.isProcessing);
+  const processingError = useProjectStore((state) => state.processingError);
+  const canUndo = useProjectStore((state) => state.canUndo);
+  const canRedo = useProjectStore((state) => state.canRedo);
+  const setBackground = useProjectStore((state) => state.setBackground);
+  const setColorReduction = useProjectStore((state) => state.setColorReduction);
+  const setAdjustments = useProjectStore((state) => state.setAdjustments);
+  const setNoiseReduction = useProjectStore((state) => state.setNoiseReduction);
+  const resetSection = useProjectStore((state) => state.resetSection);
+  const runPreview = useProjectStore((state) => state.runPreview);
+  const applyRegionSelection = useProjectStore(
+    (state) => state.applyRegionSelection,
+  );
+  const applyEditStroke = useProjectStore((state) => state.applyEditStroke);
+  const undoEdit = useProjectStore((state) => state.undoEdit);
+  const redoEdit = useProjectStore((state) => state.redoEdit);
+
+  const [activePanel, setActivePanel] = useState<PanelTabId>("background");
+  const [viewMode, setViewMode] = useState<PreviewViewMode>("compare");
+  const [comparePercent, setComparePercent] = useState(50);
+  const [isSampling, setIsSampling] = useState(false);
+  const [activeTool, setActiveTool] = useState<CanvasTool>("pan");
+  const [brushSize, setBrushSize] = useState(DEFAULT_BRUSH_SIZE);
+  const [canvasResetKey, setCanvasResetKey] = useState(0);
+
+  usePreviewRunner(source?.sourceId ?? null, settings);
+
+  useEffect(() => {
+    if (!isSampling) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setIsSampling(false);
+        setViewMode("result");
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isSampling]);
+
+  if (!source) {
+    return <Navigate to="/nuevo-proyecto/imagen" replace />;
+  }
+
+  const originalUrl = buildPreviewUrl(source.sourceId, "original", 0);
+  const resultUrl = preview
+    ? buildPreviewUrl(source.sourceId, "result", preview.revision)
+    : originalUrl;
+  const previewAspect = preview
+    ? preview.previewWidth / preview.previewHeight
+    : source.width / source.height;
+
+  function handleTabKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    event.preventDefault();
+    const currentIndex = PANEL_TABS.findIndex((tab) => tab.id === activePanel);
+    const direction = event.key === "ArrowRight" ? 1 : -1;
+    const nextIndex =
+      (currentIndex + direction + PANEL_TABS.length) % PANEL_TABS.length;
+    const nextTab = PANEL_TABS[nextIndex];
+    setActivePanel(nextTab.id);
+    document.getElementById(`panel-tab-${nextTab.id}`)?.focus();
+  }
+
+  function handleToolChange(tool: CanvasTool) {
+    setActiveTool(tool);
+    setIsSampling(false);
+    if (tool !== "pan" && viewMode === "original") {
+      setViewMode("result");
+    }
+  }
+
+  function handleViewModeChange(mode: PreviewViewMode) {
+    setViewMode(mode);
+    if (mode === "original" && !isSampling) {
+      setActiveTool("pan");
+    }
+  }
+
+  function startSampling() {
+    setActiveTool("pan");
+    setViewMode("original");
+    setIsSampling(true);
+  }
+
+  function cancelSampling() {
+    setIsSampling(false);
+    setViewMode("result");
+  }
+
+  async function handleSample(point: NormalizedPoint) {
+    if (!source || !isSampling) return;
+    try {
+      const sampled = await sampleImageColor(source.sourceId, point.x, point.y);
+      setBackground({
+        sampleColor: { r: sampled.r, g: sampled.g, b: sampled.b },
+        enabled: true,
+      });
+      setIsSampling(false);
+      setViewMode("result");
+      toast.success(`Color de fondo tomado: ${rgbToHex(sampled)}`);
+    } catch (error) {
+      toast.error(toUiError(error).message);
+    }
+  }
+
+  async function handleRegionSelect(point: NormalizedPoint) {
+    const outcome = await applyRegionSelection(point);
+    if (outcome && outcome.changedPixels === 0) {
+      toast.info("La zona seleccionada no tiene píxeles que eliminar.");
+    }
+  }
+
+  async function handleStrokeCommit(
+    tool: EditStrokeTool,
+    points: NormalizedPoint[],
+  ) {
+    const outcome = await applyEditStroke(tool, brushSize, points);
+    if (!outcome) {
+      // La edición falló: descarta el trazo provisional del canvas.
+      setCanvasResetKey((value) => value + 1);
+    }
+  }
+
+  function handleResetAll() {
+    setIsSampling(false);
+    resetSection("all");
+  }
+
+  const isBrushTool = activeTool === "erase" || activeTool === "restore";
+  const isRegionToolActive = !isSampling && activeTool === "region";
+
+  return (
+    <div className="prep-page">
+      <header className="page-head">
+        <div>
+          <h1 className="page-head__title">Procesar imagen</h1>
+          <p className="page-head__text">
+            {source.fileName} · {formatDimensionsPx(source.width, source.height)}{" "}
+            · {formatImageFormat(source.format)}
+          </p>
+        </div>
+        <div className="page-actions">
+          <Link to="/nuevo-proyecto/imagen" className="btn btn--secondary">
+            <ArrowLeft size={15} aria-hidden="true" />
+            Volver a la imagen
+          </Link>
+          <button
+            type="button"
+            className="btn btn--primary"
+            onClick={() => navigate("/nuevo-proyecto/bastidor")}
+          >
+            Continuar al bastidor
+            <ArrowRight size={15} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="btn btn--ghost"
+            onClick={handleResetAll}
+            disabled={isDefaultSettings(settings) || isSampling}
+          >
+            <RotateCcw size={14} aria-hidden="true" />
+            Restablecer ajustes
+          </button>
+        </div>
+      </header>
+
+      <div className="prep-layout">
+        <section
+          className="card prep-preview"
+          aria-label="Previsualización y edición"
+        >
+          <div className="prep-toolbar">
+            <div className="prep-toolbar__row">
+              <div className="segmented" role="group" aria-label="Modo de vista">
+                {(
+                  [
+                    { id: "compare", label: "Comparar" },
+                    { id: "result", label: "Resultado" },
+                    { id: "original", label: "Original" },
+                  ] as Array<{ id: PreviewViewMode; label: string }>
+                ).map((mode) => (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    className={`segmented__button${
+                      viewMode === mode.id ? " is-active" : ""
+                    }`}
+                    aria-pressed={viewMode === mode.id}
+                    onClick={() => handleViewModeChange(mode.id)}
+                  >
+                    {mode.label}
+                  </button>
+                ))}
+              </div>
+              <div className="prep-toolbar__meta" role="status" aria-live="polite">
+                {isProcessing
+                  ? "Procesando…"
+                  : preview
+                    ? `${preview.previewWidth} × ${preview.previewHeight} px · ${
+                        preview.hasTransparency
+                          ? "Con transparencia"
+                          : "Sin transparencia"
+                      }`
+                    : "Preparando vista previa…"}
+              </div>
+            </div>
+
+            <div className="prep-toolbar__row prep-toolbar__row--tools">
+              <div
+                className="segmented prep-tools"
+                role="group"
+                aria-label="Herramienta de edición"
+              >
+                {TOOL_OPTIONS.map((tool) => {
+                  const Icon = tool.icon;
+                  const isActive = !isSampling && activeTool === tool.id;
+                  return (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      className={`segmented__button prep-tool${
+                        isActive ? " is-active" : ""
+                      }`}
+                      aria-pressed={isActive}
+                      title={tool.title}
+                      onClick={() => handleToolChange(tool.id)}
+                    >
+                      <Icon size={14} aria-hidden="true" />
+                      {tool.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {isBrushTool && (
+                <div className="prep-brush">
+                  <label className="field__label" htmlFor="brush-size">
+                    Tamaño
+                  </label>
+                  <input
+                    id="brush-size"
+                    className="slider prep-brush__slider"
+                    type="range"
+                    min={BRUSH_SIZE_MIN}
+                    max={BRUSH_SIZE_MAX}
+                    step={1}
+                    value={brushSize}
+                    aria-valuetext={`${brushSize} píxeles`}
+                    onChange={(event) => setBrushSize(Number(event.target.value))}
+                  />
+                  <output className="prep-brush__value" htmlFor="brush-size">
+                    {brushSize} px
+                  </output>
+                </div>
+              )}
+
+              <div
+                className="prep-history"
+                role="group"
+                aria-label="Historial de edición"
+              >
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--icon btn--sm"
+                  aria-label="Deshacer"
+                  title="Deshacer última edición"
+                  disabled={!canUndo}
+                  onClick={() => void undoEdit()}
+                >
+                  <Undo2 size={15} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--icon btn--sm"
+                  aria-label="Rehacer"
+                  title="Rehacer edición"
+                  disabled={!canRedo}
+                  onClick={() => void redoEdit()}
+                >
+                  <Redo2 size={15} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {processingError && (
+            <div className="banner banner--error prep-error" role="alert">
+              <span>{processingError.message}</span>
+              <button
+                type="button"
+                className="btn btn--secondary btn--sm"
+                onClick={() => void runPreview()}
+              >
+                Reintentar
+              </button>
+            </div>
+          )}
+
+          <div className="prep-preview__stage">
+            <PreviewCompare
+              originalUrl={originalUrl}
+              resultUrl={resultUrl}
+              imageAspectRatio={previewAspect}
+              imageWidth={source.width}
+              imageHeight={source.height}
+              viewMode={viewMode}
+              comparePercent={comparePercent}
+              onComparePercentChange={setComparePercent}
+              isSampling={isSampling}
+              onSample={(point) => void handleSample(point)}
+              activeTool={activeTool}
+              brushSize={brushSize}
+              preservePaletteColors={settings.colorReduction.enabled}
+              resetSignal={canvasResetKey}
+              onRegionSelect={(point) => void handleRegionSelect(point)}
+              onStrokeCommit={(tool, points) =>
+                void handleStrokeCommit(tool, points)
+              }
+            />
+          </div>
+        </section>
+
+        <section className="card prep-panel" aria-label="Ajustes de procesamiento">
+          <div className="prep-tabs" role="tablist" aria-label="Secciones de ajustes">
+            {PANEL_TABS.map((tab) => {
+              const isActive = tab.id === activePanel;
+              return (
+                <button
+                  key={tab.id}
+                  id={`panel-tab-${tab.id}`}
+                  type="button"
+                  role="tab"
+                  className={`prep-tab${isActive ? " is-active" : ""}`}
+                  aria-selected={isActive}
+                  aria-controls={`panel-${tab.id}`}
+                  tabIndex={isActive ? 0 : -1}
+                  onClick={() => setActivePanel(tab.id)}
+                  onKeyDown={handleTabKeyDown}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div
+            id={`panel-${activePanel}`}
+            role="tabpanel"
+            aria-labelledby={`panel-tab-${activePanel}`}
+            className="prep-panel__body"
+          >
+            {activePanel === "background" && (
+              <BackgroundPanel
+                background={settings.background}
+                isSampling={isSampling}
+                canSample
+                isRegionToolActive={isRegionToolActive}
+                onPatch={setBackground}
+                onToggleSampling={startSampling}
+                onCancelSampling={cancelSampling}
+                onClearSample={() => setBackground({ sampleColor: null })}
+                onToggleRegionTool={() =>
+                  handleToolChange(isRegionToolActive ? "pan" : "region")
+                }
+                onReset={() => {
+                  resetSection("background");
+                  setIsSampling(false);
+                }}
+              />
+            )}
+            {activePanel === "color" && (
+              <ColorPanel
+                colorReduction={settings.colorReduction}
+                palette={preview?.palette ?? []}
+                colorCount={preview?.colorCount ?? 0}
+                isProcessing={isProcessing}
+                onPatch={setColorReduction}
+                onReset={() => resetSection("color")}
+              />
+            )}
+            {activePanel === "tone" && (
+              <TonePanel
+                adjustments={settings.adjustments}
+                onPatch={setAdjustments}
+                onReset={() => resetSection("tone")}
+              />
+            )}
+            {activePanel === "detail" && (
+              <DetailPanel
+                noiseReduction={settings.noiseReduction}
+                sharpness={settings.adjustments.sharpness}
+                isNeutral={isDetailNeutral(settings)}
+                onNoiseChange={setNoiseReduction}
+                onSharpnessChange={(value) => setAdjustments({ sharpness: value })}
+                onReset={() => resetSection("detail")}
+              />
+            )}
+          </div>
+
+          <p className="prep-panel__note">
+            Las eliminaciones, la goma y la restauración viven en una máscara
+            editable; cambiar color, tono o detalle no las destruye. La imagen
+            original permanece intacta.
+          </p>
+        </section>
+      </div>
+    </div>
+  );
+}

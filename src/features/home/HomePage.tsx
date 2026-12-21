@@ -9,12 +9,12 @@ const STAGE_STEPS = [
     text: "PNG, JPG/JPEG o WebP estático hasta 4096 px por lado, 12 MP y 64 MB.",
   },
   {
-    title: "Elegir bastidor",
-    text: "Selecciona un área útil documentada; los favoritos se guardan y aparecen primero.",
+    title: "Procesar imagen",
+    text: "Elimina fondo exterior y regiones interiores, retoca con goma o restauración, ajusta color, tono y detalle con zoom y deshacer.",
   },
   {
-    title: "Preparar imagen",
-    text: "Fondo, colores, tono, ruido y definición sobre una copia; el original no se modifica.",
+    title: "Elegir bastidor",
+    text: "Selecciona un área útil documentada; los favoritos se guardan y aparecen primero.",
   },
 ];
 
@@ -31,8 +31,8 @@ export default function HomePage() {
         <div>
           <h1 className="page-head__title">Inicio</h1>
           <p className="page-head__text">
-            Prepara una imagen para bordar: importa el archivo, elige el área del
-            bastidor y ajusta el resultado sobre una copia de trabajo.
+            Prepara una imagen para bordar: importa el archivo, procesa el
+            resultado sobre una copia de trabajo y elige el área del bastidor.
           </p>
         </div>
         <button

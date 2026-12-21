@@ -148,7 +148,7 @@ Paleta contenida: neutros fríos para superficies y tinta, un azul de acción y 
 - Shell de dos columnas: sidebar fijo de `248px` y contenido flexible; por debajo de `1023px` la sidebar se convierte en panel deslizante y aparece una barra superior de `52px`.
 - Contenedor con gutter fluido `clamp(16px, 3vw + 10px, 70px)` y padding vertical de `26px` / `40px`.
 - Encabezados de página con borde inferior y acciones a la derecha; las pantallas de flujo lo sustituyen por una barra de pasos.
-- Rejillas de trabajo: importación `1.35fr / 0.65fr`; bastidor `1.25fr / 0.75fr`; preparación `1.5fr / 0.72fr`. Colapsan a una columna en `1100px`, `1080px` y `900px`.
+- Rejillas de trabajo: importación `1.35fr / 0.65fr`; bastidor `1.25fr / 0.75fr`; procesamiento `1.5fr / 0.72fr`. Colapsan a una columna en `1100px`, `1080px` y `900px`.
 - Ritmo de espaciado en múltiplos de 4 px (`4, 8, 12, 16, 20, 24, 32`).
 - Sin alturas fijas que recorten contenido: los paneles crecen con su contenido y la vista previa limita su altura con `min(52vh, 460px)`.
 
@@ -177,9 +177,11 @@ La profundidad se resuelve con bordes de 1 px y capas tonales; las sombras son e
 
 **Navigation** — sidebar `shell` con marca, dos enlaces (`Inicio`, `Nuevo proyecto`) y estado del motor local; enlaces con icono, altura 36 px y estado activo por superficie hundida y peso 600.
 
-**Tabs de preparación** — pestañas `Fondo / Color / Tono / Detalle` sobre superficie hundida; la activa se conecta al cuerpo blanco del panel. Navegación con flechas y `aria-controls`/`aria-labelledby`.
+**Tabs de procesamiento** — pestañas `Fondo / Color / Tono / Detalle` sobre superficie hundida; la activa se conecta al cuerpo blanco del panel. Navegación con flechas y `aria-controls`/`aria-labelledby`. El panel Fondo separa las modalidades «Fondo exterior» y «Selección de regiones» en grupos con divisor de 1 px.
 
-**Visor de comparación** — escenario con tablero de transparencia, dos imágenes superpuestas con `object-fit: contain` y recorte `clip-path` para la original; etiquetas `Original` y `Resultado`, asa circular y rango accesible para mover el divisor.
+**Barra de herramientas del visor** — dos filas dentro de la tarjeta de previsualización: modo de vista (`Comparar / Resultado / Original`) y estado de proceso; debajo, herramientas en grupo segmentado (`Mover / Región / Goma / Restaurar`), tamaño del pincel contextual en píxeles originales y botones icono de deshacer/rehacer con estados deshabilitados legibles. Los iconos Lucide de 14–15 px acompañan siempre a una etiqueta o `aria-label`.
+
+**Visor de comparación** — escenario con tablero de transparencia y escena posicionada por el visor (zoom/pan). El resultado se dibuja en un canvas a resolución de vista previa y la original se superpone con `clip-path` en modo comparación; etiquetas `Original` y `Resultado`, asa circular sobre el divisor y rango accesible. Incluye controles de zoom superpuestos (`Alejar`, porcentaje, `Acercar`, `Ajustar`), pista contextual de la herramienta activa y círculo de pincel escalado al zoom para Goma/Restaurar. El tablero de transparencia es el único fondo del escenario.
 
 **Vista de bastidor** — SVG proporcional que dibuja el área útil documentada y coloca la imagen centrada; si el diseño excede el área, el marco pasa a discontinuo en `--danger` y se añade aviso textual.
 

@@ -4,9 +4,20 @@ import { findHoopPreset } from "../domain/hoops";
 import { createDefaultSettings } from "../domain/imageSettings";
 import type { ImageSourceInfo, ProcessResult } from "../types/image";
 
-const { processImageMock, releaseImageMock } = vi.hoisted(() => ({
+const {
+  processImageMock,
+  releaseImageMock,
+  selectRegionMock,
+  applyEditStrokeMock,
+  undoEditMock,
+  redoEditMock,
+} = vi.hoisted(() => ({
   processImageMock: vi.fn(),
   releaseImageMock: vi.fn(),
+  selectRegionMock: vi.fn(),
+  applyEditStrokeMock: vi.fn(),
+  undoEditMock: vi.fn(),
+  redoEditMock: vi.fn(),
 }));
 
 vi.mock("../services/imageService", () => ({
@@ -14,6 +25,10 @@ vi.mock("../services/imageService", () => ({
   releaseImage: releaseImageMock,
   inspectImage: vi.fn(),
   sampleImageColor: vi.fn(),
+  selectRegion: selectRegionMock,
+  applyEditStroke: applyEditStrokeMock,
+  undoEdit: undoEditMock,
+  redoEdit: redoEditMock,
 }));
 
 import { useProjectStore } from "./projectStore";
@@ -66,6 +81,8 @@ describe("estado del proyecto", () => {
       importError: null,
       isProcessing: false,
       processingError: null,
+      canUndo: false,
+      canRedo: false,
       nextRequestId: 0,
       activeRequestId: 0,
     });
@@ -161,5 +178,99 @@ describe("estado del proyecto", () => {
     useProjectStore.getState().setAdjustments({ sharpness: 60, contrast: 20 });
     useProjectStore.getState().resetSection("all");
     expect(useProjectStore.getState().settings).toEqual(createDefaultSettings());
+  });
+
+  it("selecciona una región con la tolerancia activa y actualiza el historial", async () => {
+    processImageMock.mockResolvedValue(processResult(1, 1));
+    selectRegionMock.mockResolvedValue({
+      changedPixels: 12,
+      canUndo: true,
+      canRedo: false,
+    });
+    useProjectStore.getState().applyImportedImage(source);
+    useProjectStore.getState().setBackground({ tolerance: 25 });
+    const settings = useProjectStore.getState().settings;
+
+    const outcome = await useProjectStore
+      .getState()
+      .applyRegionSelection({ x: 0.25, y: 0.75 });
+
+    expect(selectRegionMock).toHaveBeenCalledWith("img-1", 0.25, 0.75, settings);
+    expect(selectRegionMock.mock.calls[0][3].background.tolerance).toBe(25);
+    expect(outcome).toEqual({ changedPixels: 12, canUndo: true, canRedo: false });
+    expect(useProjectStore.getState().canUndo).toBe(true);
+    expect(useProjectStore.getState().canRedo).toBe(false);
+    expect(processImageMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("envía los trazos agrupados con herramienta y tamaño de pincel", async () => {
+    processImageMock.mockResolvedValue(processResult(1, 1));
+    applyEditStrokeMock.mockResolvedValue({
+      changedPixels: 40,
+      canUndo: true,
+      canRedo: false,
+    });
+    useProjectStore.getState().applyImportedImage(source);
+    const points = [
+      { x: 0.1, y: 0.2 },
+      { x: 0.2, y: 0.3 },
+    ];
+
+    await useProjectStore.getState().applyEditStroke("erase", 30, points);
+
+    expect(applyEditStrokeMock).toHaveBeenCalledWith("img-1", "erase", 30, points);
+    expect(useProjectStore.getState().canUndo).toBe(true);
+    expect(processImageMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("deshacer y rehacer actualizan los estados habilitados", async () => {
+    processImageMock.mockResolvedValue(processResult(1, 1));
+    undoEditMock.mockResolvedValue({
+      changedPixels: 10,
+      canUndo: false,
+      canRedo: true,
+    });
+    redoEditMock.mockResolvedValue({
+      changedPixels: 10,
+      canUndo: true,
+      canRedo: false,
+    });
+    useProjectStore.getState().applyImportedImage(source);
+
+    await useProjectStore.getState().undoEdit();
+    expect(useProjectStore.getState().canUndo).toBe(false);
+    expect(useProjectStore.getState().canRedo).toBe(true);
+
+    await useProjectStore.getState().redoEdit();
+    expect(useProjectStore.getState().canUndo).toBe(true);
+    expect(useProjectStore.getState().canRedo).toBe(false);
+  });
+
+  it("al importar una imagen nueva se limpia el historial de ediciones", () => {
+    useProjectStore.getState().applyImportedImage(source);
+    useProjectStore.setState({ canUndo: true, canRedo: true });
+
+    useProjectStore
+      .getState()
+      .applyImportedImage({ ...source, sourceId: "img-3", fileName: "otra.png" });
+
+    expect(useProjectStore.getState().canUndo).toBe(false);
+    expect(useProjectStore.getState().canRedo).toBe(false);
+  });
+
+  it("expone el error de una edición sin dejar el historial inconsistente", async () => {
+    selectRegionMock.mockRejectedValue(new Error("No se pudo seleccionar la región."));
+    useProjectStore.getState().applyImportedImage(source);
+
+    const outcome = await useProjectStore
+      .getState()
+      .applyRegionSelection({ x: 0.5, y: 0.5 });
+
+    expect(outcome).toBeNull();
+    expect(useProjectStore.getState().processingError?.message).toBe(
+      "No se pudo seleccionar la región.",
+    );
+    expect(useProjectStore.getState().canUndo).toBe(false);
+    expect(processImageMock).not.toHaveBeenCalled();
   });
 });

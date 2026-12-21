@@ -181,9 +181,9 @@ export default function ImportStepPage() {
               <button
                 type="button"
                 className="btn btn--primary"
-                onClick={() => navigate("/nuevo-proyecto/bastidor")}
+                onClick={() => navigate("/nuevo-proyecto/procesamiento")}
               >
-                Continuar al bastidor
+                Continuar al procesamiento
                 <ArrowRight size={15} aria-hidden="true" />
               </button>
               <button
