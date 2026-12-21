@@ -9,7 +9,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::image_processing::color_removal::ColorDeletionOperation;
+use crate::image_processing::color_removal::{
+    ColorDeletionOperation, ColorMergeOperation, ColorOperation,
+};
 use crate::image_processing::error::ImageProcessingError;
 use crate::image_processing::mask::{
     CorrectionMask, EDIT_ERASE, EDIT_RESTORE, validate_normalized_point,
@@ -39,6 +41,7 @@ pub struct PixelChange {
 pub enum EditOperation {
     Mask { changes: Vec<PixelChange> },
     ColorDeletion(ColorDeletionOperation),
+    ColorMerge(ColorMergeOperation),
 }
 
 /// Resultado de deshacer o rehacer un paso del historial.
@@ -46,9 +49,9 @@ pub enum EditOperation {
 pub enum HistoryStep {
     /// Cambió la máscara; indica cuántos píxeles se restauraron o reaplicaron.
     Mask { changed_pixels: u32 },
-    /// Cambió la lista de eliminaciones de color; el resultado se recalcula al
-    /// volver a procesar la imagen.
-    ColorDeletion,
+    /// Cambió la lista de operaciones de color (eliminación o unión); el
+    /// resultado se recalcula al volver a procesar la imagen.
+    Color,
 }
 
 /// Pila de deshacer/rehacer compartida por máscara y eliminaciones de color.
@@ -80,10 +83,14 @@ impl EditHistory {
         self.push_operation(EditOperation::Mask { changes });
     }
 
-    /// Registra una eliminación local de color. Debe llamarse solo si la
-    /// operación produjo coincidencias, para no añadir pasos vacíos.
-    pub fn record_color_deletion(&mut self, operation: ColorDeletionOperation) {
-        self.push_operation(EditOperation::ColorDeletion(operation));
+    /// Registra una operación de color (eliminación múltiple o unión) como un
+    /// único paso atómico. Debe llamarse solo si produjo coincidencias, para no
+    /// añadir pasos vacíos.
+    pub fn record_color_operation(&mut self, operation: ColorOperation) {
+        self.push_operation(match operation {
+            ColorOperation::Deletion(deletion) => EditOperation::ColorDeletion(deletion),
+            ColorOperation::Merge(merge) => EditOperation::ColorMerge(merge),
+        });
     }
 
     fn push_operation(&mut self, operation: EditOperation) {
@@ -92,12 +99,15 @@ impl EditHistory {
         self.cursor = self.operations.len();
     }
 
-    /// Eliminaciones de color activas en su orden cronológico.
-    pub fn color_deletions(&self) -> Vec<ColorDeletionOperation> {
+    /// Operaciones de color activas en su orden cronológico.
+    pub fn color_operations(&self) -> Vec<ColorOperation> {
         self.operations[..self.cursor]
             .iter()
             .filter_map(|operation| match operation {
-                EditOperation::ColorDeletion(deletion) => Some(deletion.clone()),
+                EditOperation::ColorDeletion(deletion) => {
+                    Some(ColorOperation::Deletion(deletion.clone()))
+                }
+                EditOperation::ColorMerge(merge) => Some(ColorOperation::Merge(merge.clone())),
                 EditOperation::Mask { .. } => None,
             })
             .collect()
@@ -119,7 +129,9 @@ impl EditHistory {
                     changed_pixels: changes.len() as u32,
                 })
             }
-            EditOperation::ColorDeletion(_) => Some(HistoryStep::ColorDeletion),
+            EditOperation::ColorDeletion(_) | EditOperation::ColorMerge(_) => {
+                Some(HistoryStep::Color)
+            }
         }
     }
 
@@ -138,7 +150,7 @@ impl EditHistory {
                     changed_pixels: changes.len() as u32,
                 }
             }
-            EditOperation::ColorDeletion(_) => HistoryStep::ColorDeletion,
+            EditOperation::ColorDeletion(_) | EditOperation::ColorMerge(_) => HistoryStep::Color,
         };
         self.cursor += 1;
         Some(step)
@@ -316,7 +328,9 @@ fn distance_to_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::image_processing::color_removal::ColorDeletionOperation;
+    use crate::image_processing::color_removal::{
+        ColorDeletionOperation, ColorMergeOperation, ColorOperation,
+    };
     use crate::image_processing::mask::{EDIT_ERASE, EDIT_NONE, EDIT_RESTORE};
 
     fn center_of(x: u32, y: u32, width: u32, height: u32) -> (f32, f32) {
@@ -413,15 +427,16 @@ mod tests {
         let mut history = EditHistory::new();
         let deletion = ColorDeletionOperation {
             polygon: vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)],
-            color: [10, 20, 30, 255],
+            colors: vec![[10, 20, 30, 255], [40, 50, 60, 255]],
         };
+        let operation = ColorOperation::Deletion(deletion.clone());
 
         history.record(apply_state_to_indices(&mut mask, &[0], EDIT_ERASE));
-        history.record_color_deletion(deletion.clone());
-        assert_eq!(history.color_deletions(), vec![deletion.clone()]);
+        history.record_color_operation(operation.clone());
+        assert_eq!(history.color_operations(), vec![operation.clone()]);
 
-        assert_eq!(history.undo(&mut mask), Some(HistoryStep::ColorDeletion));
-        assert!(history.color_deletions().is_empty());
+        assert_eq!(history.undo(&mut mask), Some(HistoryStep::Color));
+        assert!(history.color_operations().is_empty());
         assert_eq!(mask.state_at(0, 0), EDIT_ERASE);
         assert!(history.can_redo());
 
@@ -436,8 +451,41 @@ mod tests {
             history.redo(&mut mask),
             Some(HistoryStep::Mask { changed_pixels: 1 })
         );
-        assert_eq!(history.redo(&mut mask), Some(HistoryStep::ColorDeletion));
-        assert_eq!(history.color_deletions(), vec![deletion]);
+        assert_eq!(history.redo(&mut mask), Some(HistoryStep::Color));
+        assert_eq!(history.color_operations(), vec![operation]);
+        assert!(!history.can_redo());
+    }
+
+    #[test]
+    fn color_merge_is_an_atomic_history_step_among_other_operations() {
+        let mut mask = CorrectionMask::new(4, 1);
+        let mut history = EditHistory::new();
+        let merge = ColorMergeOperation {
+            polygon: vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)],
+            source: [10, 20, 30, 255],
+            target: [40, 50, 60, 255],
+        };
+        let merge_operation = ColorOperation::Merge(merge.clone());
+
+        history.record(apply_state_to_indices(&mut mask, &[3], EDIT_RESTORE));
+        history.record_color_operation(merge_operation.clone());
+        assert_eq!(history.color_operations(), vec![merge_operation]);
+
+        assert_eq!(history.undo(&mut mask), Some(HistoryStep::Color));
+        assert!(history.color_operations().is_empty());
+        assert_eq!(
+            history.undo(&mut mask),
+            Some(HistoryStep::Mask { changed_pixels: 1 })
+        );
+        assert_eq!(mask.state_at(3, 0), EDIT_NONE);
+
+        history.redo(&mut mask);
+        assert_eq!(history.redo(&mut mask), Some(HistoryStep::Color));
+        assert_eq!(
+            history.color_operations(),
+            vec![ColorOperation::Merge(merge)]
+        );
+        assert!(history.can_undo());
         assert!(!history.can_redo());
     }
 

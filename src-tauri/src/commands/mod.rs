@@ -2,3 +2,4 @@
 
 pub mod image_commands;
 pub mod preview_protocol;
+pub mod vector_commands;

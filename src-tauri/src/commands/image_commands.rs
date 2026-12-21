@@ -1,6 +1,8 @@
 use std::path::Path;
 use std::time::Instant;
 
+use std::sync::Arc;
+
 use tauri::State;
 
 use crate::image_processing::background::sample_color_at;
@@ -13,7 +15,7 @@ use crate::image_processing::pipeline::{
 use crate::image_processing::preview::{
     PREVIEW_MAX_DIMENSION, PreviewResampling, build_preview, build_preview_with,
 };
-use crate::image_processing::session::ImageStore;
+use crate::image_processing::session::{ImageStore, ProcessedResultSnapshot};
 use crate::models::error_dto::CommandErrorDto;
 use crate::models::image_dto::{
     EditResultDto, ImageSourceDto, NormalizedPointDto, PaletteColorDto, ProcessResultDto,
@@ -86,7 +88,7 @@ pub async fn process_image(
 
     let started = Instant::now();
     let processed =
-        run_image_pipeline_from_base(&snapshot.base, &settings, &snapshot.color_deletions)
+        run_image_pipeline_from_base(&snapshot.base, &settings, &snapshot.color_operations)
             .map_err(|error| {
                 eprintln!("[image] process failed code={}", error.code());
                 CommandErrorDto::from(error)
@@ -100,10 +102,6 @@ pub async fn process_image(
     let preview_width = preview.width;
     let preview_height = preview.height;
 
-    let applied = store
-        .apply_result(&source_id, request_id, preview.png)
-        .ok_or_else(|| CommandErrorDto::from(ImageProcessingError::SourceNotFound))?;
-
     let palette: Vec<PaletteColorDto> = processed
         .palette
         .iter()
@@ -115,12 +113,31 @@ pub async fn process_image(
             pixel_count: entry.pixel_count,
         })
         .collect();
+    let visible_color_count = processed.visible_color_count;
+    let has_transparency = processed.has_transparency;
+    let processed_snapshot = ProcessedResultSnapshot {
+        image: Arc::new(processed.image),
+        palette: Arc::new(processed.palette),
+        color_reduction_enabled: settings.color_reduction.enabled,
+        has_transparency,
+        width: snapshot.base.image.width(),
+        height: snapshot.base.image.height(),
+    };
+
+    let applied = store
+        .apply_result(
+            &source_id,
+            request_id,
+            preview.png,
+            Some(processed_snapshot),
+        )
+        .ok_or_else(|| CommandErrorDto::from(ImageProcessingError::SourceNotFound))?;
 
     eprintln!(
         "[image] process ok request={} applied={} visible_colors={} elapsed_ms={}",
         request_id,
         applied.applied,
-        processed.visible_color_count,
+        visible_color_count,
         started.elapsed().as_millis()
     );
 
@@ -133,9 +150,9 @@ pub async fn process_image(
         height: snapshot.base.image.height(),
         preview_width,
         preview_height,
-        has_transparency: processed.has_transparency,
+        has_transparency,
         palette,
-        color_count: processed.visible_color_count,
+        color_count: visible_color_count,
     })
 }
 
@@ -209,14 +226,48 @@ pub async fn apply_edit_stroke(
     Ok(outcome.into())
 }
 
-/// Elimina un color exacto de la paleta cuantizada únicamente dentro del
-/// polígono del lazo. La operación se guarda de forma semántica en el
-/// historial y se reaplica al regenerar el resultado cuantizado.
+/// Elimina uno o varios colores exactos de la paleta cuantizada únicamente
+/// dentro del polígono del lazo. La selección completa se registra como un
+/// único paso atómico del historial y se reaplica al regenerar el resultado.
 #[tauri::command]
-pub async fn delete_color_in_selection(
+pub async fn delete_colors_in_selection(
     source_id: String,
     polygon: Vec<NormalizedPointDto>,
-    color: RgbaColorDto,
+    colors: Vec<RgbaColorDto>,
+    settings: ImageProcessingSettings,
+    store: State<'_, ImageStore>,
+) -> Result<EditResultDto, CommandErrorDto> {
+    let points: Vec<(f32, f32)> = polygon
+        .into_iter()
+        .map(|point| (point.x, point.y))
+        .collect();
+    let rgba_colors: Vec<[u8; 4]> = colors
+        .into_iter()
+        .map(|color| [color.r, color.g, color.b, color.a])
+        .collect();
+    let outcome = store
+        .delete_colors_in_selection(&source_id, &points, &rgba_colors, &settings)
+        .map_err(CommandErrorDto::from)?
+        .ok_or_else(|| CommandErrorDto::from(ImageProcessingError::SourceNotFound))?;
+    eprintln!(
+        "[image] edit color deletion changed_pixels={} colors={} can_undo={} can_redo={}",
+        outcome.changed_pixels,
+        rgba_colors.len(),
+        outcome.can_undo,
+        outcome.can_redo
+    );
+    Ok(outcome.into())
+}
+
+/// Une dos colores dentro del polígono del lazo: convierte los píxeles del
+/// color de origen en el RGBA exacto del destino, como una única operación
+/// semántica del historial compartido.
+#[tauri::command]
+pub async fn merge_colors_in_selection(
+    source_id: String,
+    polygon: Vec<NormalizedPointDto>,
+    source: RgbaColorDto,
+    target: RgbaColorDto,
     settings: ImageProcessingSettings,
     store: State<'_, ImageStore>,
 ) -> Result<EditResultDto, CommandErrorDto> {
@@ -225,16 +276,17 @@ pub async fn delete_color_in_selection(
         .map(|point| (point.x, point.y))
         .collect();
     let outcome = store
-        .delete_color_in_selection(
+        .merge_colors_in_selection(
             &source_id,
             &points,
-            [color.r, color.g, color.b, color.a],
+            [source.r, source.g, source.b, source.a],
+            [target.r, target.g, target.b, target.a],
             &settings,
         )
         .map_err(CommandErrorDto::from)?
         .ok_or_else(|| CommandErrorDto::from(ImageProcessingError::SourceNotFound))?;
     eprintln!(
-        "[image] edit color deletion changed_pixels={} can_undo={} can_redo={}",
+        "[image] edit color merge changed_pixels={} can_undo={} can_redo={}",
         outcome.changed_pixels, outcome.can_undo, outcome.can_redo
     );
     Ok(outcome.into())

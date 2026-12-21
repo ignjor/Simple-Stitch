@@ -71,7 +71,12 @@ interface ProjectState {
   ) => Promise<EditOutcome | null>;
   applyColorDeletionInSelection: (
     polygon: NormalizedPoint[],
-    color: RgbaColor,
+    colors: RgbaColor[],
+  ) => Promise<EditOutcome | null>;
+  applyColorMergeInSelection: (
+    polygon: NormalizedPoint[],
+    source: RgbaColor,
+    target: RgbaColor,
   ) => Promise<EditOutcome | null>;
   undoEdit: () => Promise<EditOutcome | null>;
   redoEdit: () => Promise<EditOutcome | null>;
@@ -299,11 +304,26 @@ export const useProjectStore = create<ProjectState>()((set, get) => {
       (result) => result.changedPixels > 0,
     ),
 
-  applyColorDeletionInSelection: (polygon, color) => {
+  applyColorDeletionInSelection: (polygon, colors) => {
     const settings = get().settings;
     return scheduleEdit(
       (sourceId) =>
-        imageService.deleteColorInSelection(sourceId, polygon, color, settings),
+        imageService.deleteColorsInSelection(sourceId, polygon, colors, settings),
+      (result) => result.changedPixels > 0,
+    );
+  },
+
+  applyColorMergeInSelection: (polygon, source, target) => {
+    const settings = get().settings;
+    return scheduleEdit(
+      (sourceId) =>
+        imageService.mergeColorsInSelection(
+          sourceId,
+          polygon,
+          source,
+          target,
+          settings,
+        ),
       (result) => result.changedPixels > 0,
     );
   },
