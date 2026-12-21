@@ -1,9 +1,12 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { HashRouter } from "react-router";
-import { Toaster } from 'sonner'
+import { Toaster } from "sonner";
 
 import App from "./App";
+import "./styles/base.css";
+import "./styles/app-shell.css";
+import "./styles/content-gutters.css";
 import "./index.css";
 
 ReactDOM.createRoot(

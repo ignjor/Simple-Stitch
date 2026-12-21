@@ -13,8 +13,11 @@
     "windows": [
       {
         "title": "Simple Stitch",
-        "width": 800,
-        "height": 600
+        "width": 1180,
+        "height": 780,
+        "minWidth": 940,
+        "minHeight": 640,
+        "center": true
       }
     ],
     "security": {

@@ -1,0 +1,82 @@
+# Product
+
+<!-- impeccable:product-schema 1 -->
+
+## Platform
+
+web
+
+## Users
+
+Personas que preparan diseños para bordar en máquinas Brother (PE460L y BP1430L) sin conocer los algoritmos de digitalización. Trabajan localmente en Windows 10/11, a menudo con logotipos, textos o ilustraciones propias, y necesitan controles comprensibles sin perder capacidad de ajuste profesional.
+
+## Product Purpose
+
+Simple Stitch es una aplicación de escritorio local para preparar imágenes y convertirlas, en etapas posteriores, en diseños de bordado. La primera entrega cubre la ventana de inicio, la creación de un proyecto mediante importación de imagen (PNG, JPG/JPEG, WebP estático), la selección de área de bastidor con favoritos persistentes y la preparación no destructiva de la imagen: fondo, reducción de colores, brillo/contraste/saturación, reducción de ruido, definición de bordes y comparación original/resultado.
+
+Éxito de esta etapa: el usuario puede importar una imagen real, elegir un área útil de bastidor sin seleccionar una máquina y ver el efecto real de cada ajuste sobre una copia derivada, sin modificar nunca el original.
+
+## Positioning
+
+Herramienta local de digitalización asistida: reduce decisiones innecesarias (no obliga a escoger máquina), mantiene el original inmutable y procesa toda la imagen en Rust dentro del equipo, sin servicios cloud.
+
+## Operating Context
+
+- Aplicación Tauri 2 de una sola ventana en Windows 10/11.
+- Máquinas objetivo: Brother Innov-is PE460L y Brother Innov-is BP1430L.
+- Las dimensiones de diseño y bastidor se expresan en milímetros; los píxeles pertenecen solo al dominio de imagen.
+- El catálogo representa áreas de bordado utilizables documentadas por Brother, con compatibilidad y notas como metadato; nunca se inventa compatibilidad no documentada.
+- Vectorización, edición de contornos, generación de puntadas y exportación PES pertenecen a etapas posteriores y no deben presentarse como implementadas.
+
+## Capabilities and Constraints
+
+Implementado en esta entrega (fuente: `DATA/DATA.md` y el prompt de Fase 1):
+
+- Ventana principal con navegación Inicio / Nuevo proyecto e identidad Simple Stitch.
+- Flujo progresivo: importar imagen → elegir bastidor → preparar imagen, en la misma ventana.
+- Catálogo de áreas: 20 × 60, 30 × 50, 40 × 30, 100 × 100, 130 × 180 y 160 × 260 mm. No se ofrecen 170 × 100 mm como área continua ni 360 × 360 mm.
+- Favoritos de bastidores persistentes localmente, siempre mostrados primero; el resto mantiene orden estable.
+- Procesamiento de imagen real en Rust con pipeline determinista: decodificación RGBA, eliminación de fondo por flood fill desde bordes, ajustes tonales, reducción de ruido, definición de bordes, cuantización y preview reducida.
+- Comparación sincronizada original/resultado con checkerboard para transparencia.
+- Errores comprensibles en UI y notificaciones Sonner para operaciones relevantes.
+
+Restricciones confirmadas:
+
+- El archivo original nunca se modifica; los ajustes operan sobre una copia RGBA derivada.
+- No se asume DPI físico ni márgenes de seguridad universales.
+- No se añaden backend remoto, Supabase, Firebase ni servicios cloud.
+- No se añaden React Konva, Redux, Axios, TanStack Query ni una biblioteca de componentes global.
+- No hay selección de máquina dentro del flujo.
+- No se muestran botones o estados que aparenten funcionalidad inexistente.
+
+Pendiente de etapas futuras: vectorización, edición de regiones, digitalización de puntadas, simulación y exportación PES 4.0.
+
+## Brand Commitments
+
+Identidad "Simple Stitch". El sistema visual vigente vive en `src/styles/base.css`, `src/styles/app-shell.css` y `src/styles/content-gutters.css`; es la fuente de verdad visual y no se sustituye por otro sistema en paralelo. La interfaz debe ser profesional, sobria, clara y orientada a tareas, sin gradientes decorativos, glassmorphism, sombras exageradas ni estética genérica de dashboard.
+
+## Evidence on Hand
+
+- `DATA/DATA.md`: decisiones de producto, arquitectura, catálogo de bastidores y límites técnicos.
+- `DATA/samples/`: tres archivos PES reales de referencia (no se modifican; fuera del alcance de Fase 1).
+- `src/styles/*.css`: tokens, shell y gutters existentes.
+- No hay persistencia de proyectos guardados ni infraestructura de proyectos recientes; el empty state debe ser honesto.
+
+## Product Principles
+
+1. Resultado antes que parámetros: valores iniciales razonables y controles avanzados sin saturar.
+2. Edición no destructiva: original inmutable, ajustes reversibles y regenerables.
+3. Previsualización fiable: comparación real original/resultado con el mismo encuadre.
+4. Unidades físicas claras: milímetros para diseño y bastidor; píxeles solo para imagen.
+5. Operaciones verificables: cada transformación importante tiene pruebas y comportamiento determinista.
+6. Compatibilidad demostrada: la compatibilidad no documentada se marca como no confirmada.
+
+## Accessibility & Inclusion
+
+- Contraste legible y estados de foco visibles.
+- No depender solo del color para comunicar estado.
+- Sliders y campos con etiquetas y valores accesibles.
+- Controles de icono con `aria-label`/tooltip.
+- Diálogos y selectores operables por teclado.
+- UI usable en tamaños de ventana razonables sin alturas fijas que recorten contenido.
+

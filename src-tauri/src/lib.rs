@@ -1,15 +1,27 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
+//! Punto de entrada de la biblioteca Tauri de Simple Stitch.
+//!
+//! Los comandos son adaptadores pequeños sobre el motor de imagen; la lógica
+//! de procesamiento vive en `image_processing`, independiente de Tauri.
+
+mod commands;
+mod image_processing;
+mod models;
+
+use crate::image_processing::session::ImageStore;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(ImageStore::new())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .register_uri_scheme_protocol("stitch", commands::preview_protocol::handle_preview_request)
+        .invoke_handler(tauri::generate_handler![
+            commands::image_commands::inspect_image,
+            commands::image_commands::process_image,
+            commands::image_commands::sample_image_color,
+            commands::image_commands::release_image
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

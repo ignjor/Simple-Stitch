@@ -1,14 +1,30 @@
-import { Routes, Route } from "react-router";
-import HomePage from "./features/HomePage";
+import { Navigate, Route, Routes } from "react-router";
 
+import AppShell from "./components/AppShell";
+import HomePage from "./features/home/HomePage";
+import HoopStepPage from "./features/hoop-selection/HoopStepPage";
+import ImportStepPage from "./features/image-import/ImportStepPage";
+import PreparationStepPage from "./features/image-preparation/PreparationStepPage";
+import NewProjectLayout from "./features/new-project/NewProjectLayout";
+
+/**
+ * Rutas de la SPA dentro de la ventana nativa: Inicio y flujo progresivo de
+ * nuevo proyecto (importar → bastidor → preparación).
+ */
 function App() {
   return (
-    <>
-      <Routes>
+    <Routes>
+      <Route element={<AppShell />}>
         <Route path="/" element={<HomePage />} />
-        <Route path="*" element={<HomePage />} />
-      </Routes>
-    </>
+        <Route path="/nuevo-proyecto" element={<NewProjectLayout />}>
+          <Route index element={<Navigate to="imagen" replace />} />
+          <Route path="imagen" element={<ImportStepPage />} />
+          <Route path="bastidor" element={<HoopStepPage />} />
+          <Route path="preparacion" element={<PreparationStepPage />} />
+        </Route>
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Route>
+    </Routes>
   );
 }
 

@@ -1,0 +1,884 @@
+# Simple Stitch — DATA.md
+
+> Documento de referencia del producto, decisiones de arquitectura e investigación técnica.
+>
+> **Estado:** base de producto y arquitectura aprobada para orientar la primera implementación.  
+> **Fecha de revisión:** 20-12-2026.  
+> **Plataforma inicial:** Windows 10/11 · Tauri 2 · React · Vite · TypeScript · Rust.  
+> **Idioma de trabajo:** español.
+>
+> Este documento distingue entre hechos respaldados por documentación, datos aportados por el propietario, decisiones del proyecto e hipótesis pendientes de validar. No convertir una hipótesis en una especificación técnica sin evidencia.
+
+---
+
+## 1. Propósito del proyecto
+
+Simple Stitch es una aplicación de escritorio local para preparar imágenes y convertirlas, en etapas posteriores, en diseños de bordado profesionales compatibles con máquinas Brother.
+
+No se busca crear un conversor básico de imagen a PES ni un software técnico lleno de controles difíciles de entender. El objetivo es una herramienta de **digitalización asistida**:
+
+- Automatizar las operaciones habituales con criterios consistentes.
+- Mantener controles profesionales disponibles cuando el usuario los necesite.
+- Ofrecer una interfaz clara para personas que no conocen los algoritmos de bordado.
+- Permitir corregir resultados automáticos sin rehacer todo el trabajo.
+- Procesar los archivos localmente, sin depender de servicios cloud.
+- Mantener el documento de trabajo editable e independiente del formato de exportación.
+
+La automatización debe reducir decisiones innecesarias, no ocultar errores ni prometer una calidad de bordado que todavía no se haya validado en tela.
+
+### Principios del producto
+
+1. **Resultado antes que parámetros:** presentar ajustes esenciales con valores iniciales razonables; los controles avanzados deben estar disponibles sin saturar la interfaz.
+2. **Edición no destructiva:** nunca sobrescribir la imagen original. Los ajustes deben poder modificarse o restablecerse.
+3. **Previsualización fiable:** mostrar una comparación real entre original y resultado procesado.
+4. **Unidades físicas claras:** las dimensiones de diseño y bastidores se expresan en milímetros; los píxeles solo pertenecen al dominio de imagen.
+5. **Operaciones verificables:** cada operación importante debe tener pruebas y resultados reproducibles.
+6. **Compatibilidad demostrada:** un archivo no se considera compatible solo porque se haya escrito sin error; debe validarse con lectores independientes y las máquinas objetivo.
+7. **Código mantenible:** separar interfaz, estado, comandos Tauri y lógica del motor Rust.
+
+---
+
+## 2. Alcance de la primera entrega
+
+La primera entrega funcional comprende:
+
+1. Ventana principal de inicio.
+2. Creación de un nuevo proyecto mediante importación de imagen.
+3. Selección de bastidor, sin solicitar al usuario que seleccione una máquina.
+4. Catálogo de bastidores con posibilidad de marcar favoritos.
+5. Ordenar favoritos al principio de la lista, conservando el resto del catálogo.
+6. Preparación de imagen:
+   - gestión/eliminación de fondo;
+   - reducción de colores;
+   - brillo y contraste;
+   - ajuste de saturación cuando aporte valor;
+   - limpieza de ruido;
+   - definición de bordes;
+   - comparación original/resultado.
+7. Comunicación real React ↔ Rust para las operaciones de imagen.
+8. Pruebas automatizadas de las transformaciones implementadas.
+9. Documentación técnica y actualización del README.
+
+### Fuera de alcance de esta entrega
+
+No implementar todavía:
+
+- Vectorización VTracer.
+- Editor de regiones o nodos vectoriales.
+- Operaciones booleanas entre objetos de bordado.
+- Generación Tatami.
+- Generación Satin.
+- Underlay.
+- Pull compensation.
+- Optimización de secuencia de puntadas.
+- Simulador de hilo/puntadas.
+- Lectura o escritura PES/PEC.
+- Exportación a PES 4.0.
+- Integración de hardware o comunicación con la bordadora.
+- Sistema completo de proyectos recientes/guardados, salvo que ya exista una infraestructura adecuada y su incorporación sea pequeña, segura y esté justificada.
+
+No mostrar controles que aparenten realizar funciones que aún no existen.
+
+---
+
+## 3. Hardware objetivo y catálogo de bastidores
+
+Las máquinas objetivo del proyecto son:
+
+- Brother Innov-is PE460L.
+- Brother Innov-is BP1430L.
+
+**Decisión de UX:** durante la creación del proyecto el usuario selecciona un bastidor, no una máquina. El catálogo puede conservar metadatos internos de compatibilidad y notas, pero no se debe introducir un paso obligatorio para elegir la máquina.
+
+### 3.1 Datos respaldados por documentación Brother
+
+#### Brother Innov-is PE460L
+
+El manual oficial indica:
+
+- Área máxima de bordado del patrón: **100 × 100 mm**.
+- Bastidor pequeño: contempla áreas de bordado de **20 × 60 mm**, **30 × 50 mm** y **40 × 30 mm**.
+- Brother también documenta un bastidor físico grande de **170 × 100 mm** (SA434), pero explica que la zona de bordado es de **100 × 100 mm**. Cambiando la posición del bastidor se pueden bordar secciones dentro del área física mayor sin volver a colocar la tela. Esto **no equivale a una única área continua de 170 × 100 mm**.
+- El manual menciona soporte de archivos de bordado PES, PHC y DST.
+
+Fuentes:
+- Manual de instrucciones PE460L: https://www.brother.com.ar/-/media/brother/product-catalog-media/documents/2021/12/03/15/06/pe460l_manual-instrucciones.pdf
+- Referencias relevantes del manual: sección de bastidores y áreas de bordado; sección de formatos admitidos y tamaño máximo del patrón.
+
+#### Brother Innov-is BP1430L
+
+La ficha oficial Brother indica:
+
+- Área máxima de bordado: **160 × 260 mm**.
+- Bastidores incluidos: **100 × 100 mm**, **130 × 180 mm** y **160 × 260 mm**.
+- Lector de formato de matrices PES.
+- Puerto USB.
+
+Fuente:
+- Ficha oficial BP1430L: https://www.brother.cl/-/media/brother/product-catalog-media/documents/2020/12/03/10/22/cl_bp1430l.pdf
+
+### 3.2 Catálogo inicial propuesto
+
+El catálogo debe representar el **área de bordado utilizable**, no confundir dimensiones físicas exteriores del bastidor con el área máxima del patrón.
+
+| Preset de área | PE460L | BP1430L | Estado / nota |
+|---|---:|---:|---|
+| 20 × 60 mm | Documentado | No confirmado | Área de bordado del bastidor pequeño PE460L |
+| 30 × 50 mm | Documentado | No confirmado | Área alternativa del bastidor pequeño PE460L |
+| 40 × 30 mm | Documentado | No confirmado | Área alternativa del bastidor pequeño PE460L |
+| 100 × 100 mm | Documentado | Incluido | Área común confirmada |
+| 130 × 180 mm | No compatible como patrón continuo | Incluido | Confirmado para BP1430L |
+| 160 × 260 mm | No compatible | Incluido | Máximo BP1430L |
+| 170 × 100 mm | No ofrecer como área continua | No confirmado | Bastidor físico PE460L de reposicionamiento; no es área continua de bordado |
+
+**No ofrecer 360 × 360 mm:** no corresponde a las dos máquinas objetivo.
+
+La compatibilidad de un accesorio no documentado debe marcarse como pendiente, no inferirse por el tamaño. El propietario informa que ambas máquinas trabajan con archivos PES 4.0; se conserva como observación de uso real aportada por el propietario, pero la compatibilidad del exportador futuro deberá verificarse mediante archivos concretos y pruebas en ambas máquinas.
+
+### 3.3 Datos del modelo de bastidor
+
+Mantener el catálogo fuera de los componentes visuales. Un modelo de dominio puede incluir, como mínimo:
+
+```ts
+interface HoopPreset {
+  id: string;
+  name: string;
+  widthMm: number;
+  heightMm: number;
+  category: "small" | "standard" | "large";
+  compatibleModels: string[];
+  compatibilityStatus: "documented" | "unverified";
+  notes?: string;
+}
+```
+
+Los favoritos son una preferencia del usuario, no una propiedad fija del bastidor. Gestionarlos por separado:
+
+- El usuario puede marcar/desmarcar cualquier preset disponible.
+- Todos los favoritos aparecen primero.
+- El resto mantiene un orden estable y comprensible.
+- La preferencia se conserva al cerrar y volver a abrir la aplicación.
+- No duplicar el mismo bastidor para representarlo como favorito.
+- No solicitar elegir la máquina para poder continuar.
+
+En futuras etapas, el documento del proyecto guardará el ID y las dimensiones exactas del área seleccionada. Si se cambia el preset, se deberá comprobar nuevamente que el diseño cabe en el área.
+
+### 3.4 Escalado y colocación
+
+- Mantener la proporción original por defecto.
+- Permitir ajustar ancho o alto final en unidades físicas.
+- La otra dimensión debe calcularse automáticamente mientras se conserve la proporción.
+- Centrar inicialmente el diseño dentro del área seleccionada.
+- Mostrar el contorno del bastidor y el área útil.
+- Advertir si el contenido excede los límites.
+- No deformar una imagen silenciosamente.
+- Los márgenes de seguridad deben ser explícitos y configurables; no afirmar un margen universal sin validarlo para cada bastidor.
+
+---
+
+## 4. Flujo funcional del producto
+
+El flujo general a largo plazo es:
+
+```mermaid
+flowchart TD
+    A[Inicio] --> B[Importar imagen]
+    B --> C[Elegir bastidor]
+    C --> D[Preparar imagen]
+    D --> E[Vectorizar]
+    E --> F[Corregir regiones]
+    F --> G[Digitalizar puntadas]
+    G --> H[Simular bordado]
+    H --> I[Validar y exportar PES]
+```
+
+### Flujo implementado en la primera entrega
+
+```mermaid
+flowchart TD
+    A[Inicio] --> B[Nuevo proyecto]
+    B --> C[Seleccionar PNG/JPG/WebP]
+    C --> D[Leer y validar imagen en Rust]
+    D --> E[Seleccionar área de bastidor]
+    E --> F[Mostrar imagen ajustada al bastidor]
+    F --> G[Preparación de imagen]
+    G --> H[Comparar original y resultado]
+    H --> I[Conservar ajustes del proyecto]
+    I --> J[Preparación completada]
+```
+
+El paso de vectorización debe quedar documentado como siguiente etapa, pero no implementar un editor falso ni generar vectores ficticios.
+
+---
+
+## 5. Preparación de imagen: especificación funcional
+
+La imagen original es la fuente inmutable. El motor opera sobre una copia de trabajo derivada de la original y de un conjunto de ajustes.
+
+### 5.1 Importación y validación
+
+Formatos iniciales:
+
+- PNG.
+- JPEG/JPG.
+- WebP estático.
+
+Requisitos:
+
+- Abrir el selector nativo de archivos de Windows mediante Tauri Dialog.
+- Validar extensión y contenido real del archivo; no confiar únicamente en la extensión.
+- Informar dimensiones originales en píxeles.
+- Detectar si existe canal alfa/transparencia.
+- Manejar imágenes corruptas, formatos no admitidos y archivos excesivamente grandes con errores comprensibles.
+- No leer ni procesar rutas arbitrarias desde el frontend mediante APIs de Node. La apertura y decodificación deben pasar por el backend Rust y por rutas seleccionadas por el usuario.
+- No sobrescribir el archivo de origen.
+- El archivo original debe conservarse como fuente de todas las previsualizaciones y ajustes.
+
+### 5.2 Fondo
+
+Objetivo: permitir mantener o eliminar un fondo sin destruir zonas interiores que tengan el mismo color.
+
+Comportamiento inicial recomendado:
+
+- Mantener fondo original por defecto.
+- Permitir activar/desactivar la eliminación.
+- Seleccionar un color de referencia mediante muestreo de la imagen o una selección automática asistida.
+- Ajustar tolerancia del color.
+- Convertir a transparencia los píxeles conectados al borde de la imagen que coincidan con el color de fondo dentro de la tolerancia.
+- Utilizar conectividad de regiones (flood fill desde bordes) para reducir el riesgo de eliminar zonas interiores desconectadas del fondo.
+- Mostrar la transparencia sobre un patrón de tablero, no sobre blanco sólido.
+- Permitir restablecer la operación.
+
+No prometer eliminación semántica perfecta de fondos complejos. Para fondos fotográficos o cabello/objetos complejos se necesitará una etapa futura con segmentación especializada, que debe evaluarse separadamente y no depender de un servicio cloud.
+
+### 5.3 Reducción de colores
+
+Objetivo: simplificar la imagen para facilitar la futura vectorización y la selección de hilos.
+
+Comportamiento:
+
+- Activar/desactivar reducción.
+- Elegir cantidad máxima de colores.
+- Mostrar paleta resultante y recuento de colores.
+- Preservar transparencia.
+- No aplicar dithering por defecto: puede introducir ruido y numerosas regiones pequeñas perjudiciales para la vectorización.
+- Si existe opción de dithering, tratarla como ajuste avanzado y explicar su efecto.
+- Conservar siempre una opción para volver a la imagen original.
+- La cuantización no debe confundir una región transparente con un color de hilo.
+
+Candidato técnico: `libimgquant` (Rust), que trabaja con RGBA, produce paleta e índices, contempla alpha y tiene un perfil de diferencia de color basado en OKLab. Debe probarse con logos, degradados, imágenes transparentes y bordes antialias antes de adoptarlo definitivamente.
+
+Documentación: https://docs.rs/libimgquant/latest/libimgquant/
+
+### 5.4 Brillo, contraste y saturación
+
+Controles sencillos con valores de referencia claros y botón de restablecimiento individual/global.
+
+- Brillo: ajustar luminosidad sin cambiar el tamaño ni la geometría de la imagen.
+- Contraste: ampliar o reducir separación tonal.
+- Saturación: ajustar intensidad cromática.
+- Mantener valores originales al iniciar el flujo.
+- Evitar cambios automáticos irreversibles.
+- Usar rangos acotados y mostrar valores al usuario.
+
+### 5.5 Ruido
+
+Objetivo: reducir pequeñas variaciones de píxeles que luego pueden producir regiones vectoriales innecesarias.
+
+- Ofrecer intensidad: desactivado, suave, medio y fuerte, o un control equivalente fácil de entender.
+- Utilizar filtros conservadores que preserven contornos.
+- Evaluar filtro mediana/denoise local y eliminación de componentes aislados cuando la representación lo permita.
+- Evitar desenfoque global fuerte como solución general.
+- No eliminar detalles pequeños intencionales.
+- Permitir comparar el resultado y restablecer.
+
+### 5.6 Definición de bordes / contornos
+
+En esta etapa, “contornos” significa mejorar o controlar la definición de los bordes rasterizados, no editar contornos vectoriales.
+
+- Permitir un ajuste moderado de nitidez.
+- Evitar halos y sobreenfoque.
+- No dibujar contornos vectoriales ni simplificar geometría todavía.
+- La creación y edición real de contornos pertenece al módulo futuro de vectorización.
+
+### 5.7 Comparación original / resultado
+
+Requisito obligatorio:
+
+- Vista antes/después sincronizada.
+- Comparador deslizable o vista dividida.
+- Posibilidad de alternar rápidamente entre original y resultado.
+- Misma escala, posición y encuadre en ambas vistas.
+- Transparencia representada correctamente.
+- Mostrar una etiqueta clara de “Original” y “Resultado”.
+- La previsualización puede ser reducida para mantener fluidez; nunca reducir ni reemplazar el original almacenado.
+
+### 5.8 Orden del pipeline
+
+El pipeline debe ser determinista y documentado. Orden inicial sugerido:
+
+1. Decodificar el archivo original a una representación RGBA de trabajo.
+2. Determinar/eliminar el fondo según muestra y tolerancia, manteniendo alpha.
+3. Aplicar ajustes tonales (brillo, contraste y saturación).
+4. Aplicar limpieza de ruido si se solicita.
+5. Aplicar definición de bordes si se solicita.
+6. Aplicar reducción de colores al final, si está activa, preservando alpha.
+7. Generar una previsualización reducida para la interfaz.
+
+El orden podrá revisarse a partir de pruebas, pero no debe variar de manera oculta. La imagen original nunca se modifica.
+
+### 5.9 Estado de procesamiento
+
+Mantener un objeto tipado de ajustes, por ejemplo:
+
+```ts
+interface ImageProcessingSettings {
+  background: {
+    enabled: boolean;
+    sampleColor: { r: number; g: number; b: number } | null;
+    tolerance: number;
+  };
+  colorReduction: {
+    enabled: boolean;
+    maxColors: number;
+    dithering: boolean;
+  };
+  adjustments: {
+    brightness: number;
+    contrast: number;
+    saturation: number;
+    sharpness: number;
+  };
+  noiseReduction: "off" | "low" | "medium" | "high";
+}
+```
+
+Los nombres y rangos finales se pueden ajustar durante la implementación, pero la semántica debe seguir siendo explícita y validada.
+
+Evitar procesar todas las operaciones en cada movimiento de un control sin control de frecuencia. Debounce de previsualizaciones, ignorar respuestas antiguas cuando el usuario ya haya cambiado los parámetros y evitar bloquear la UI.
+
+---
+
+## 6. Arquitectura técnica
+
+### 6.1 Stack principal
+
+| Capa | Tecnología | Responsabilidad |
+|---|---|---|
+| Escritorio | Tauri 2 | Ventana nativa, acceso local controlado y puente frontend/backend |
+| Frontend | React + TypeScript | UI, interacciones y previsualizaciones |
+| Build frontend | Vite | Desarrollo y compilación |
+| Navegación | React Router | Rutas de la SPA dentro de la ventana |
+| Estado UI | Zustand | Estado del flujo, ajustes y preferencias |
+| Notificaciones | Sonner | Toasts de éxito, error e información |
+| Iconos | Lucide React | Iconografía consistente |
+| Diálogos | Tauri Dialog | Selección nativa de archivos |
+| Motor | Rust | Decodificación y procesamiento de imágenes; en el futuro vectorización, puntadas y formatos |
+| Imagen editable | SVG nativo en etapas futuras | Geometría vectorial editable |
+| Simulación de puntadas | Canvas 2D en etapa futura | Renderizado ligero de puntadas |
+
+No agregar React Konva, Redux, Axios, TanStack Query ni una biblioteca visual global sin una necesidad demostrada. Para esta aplicación, React Router es suficiente para las rutas y no se requiere un router específico de Tauri.
+
+### 6.2 Arquitectura por capas
+
+```mermaid
+flowchart TD
+    UI[React UI] --> STORE[Zustand stores]
+    UI --> ROUTER[React Router]
+    STORE --> SERVICES[Frontend services]
+    SERVICES --> IPC[Tauri invoke / Commands]
+    IPC --> COMMANDS[Tauri commands]
+    COMMANDS --> APP[Application services]
+    APP --> IMAGE[Image processing core]
+    IMAGE --> LIBS[image / libimgquant / palette]
+    APP --> TYPES[Shared serializable DTOs]
+    TYPES --> IPC
+```
+
+Responsabilidades:
+
+- **Pages:** composición de pantallas y rutas.
+- **Features:** componentes y lógica propia de una funcionalidad.
+- **Stores:** estado de UI y preferencias; no duplicar datos calculables.
+- **Services:** llamadas tipadas al backend y adaptación de errores.
+- **Tauri commands:** entrada/salida, validación y delegación; no alojar algoritmos extensos.
+- **Rust core:** lógica pura independiente de Tauri, testeable mediante pruebas unitarias.
+- **Models/DTOs:** contratos serializables que cruzan el puente.
+
+### 6.3 Organización objetivo
+
+No crear toda esta estructura de golpe si la base existente ya tiene convenciones distintas. Adaptar sin duplicar:
+
+```text
+src/
+  app/
+    App.tsx
+    router.tsx
+  features/
+    home/
+    image-import/
+    hoop-selection/
+    image-preparation/
+  components/
+  stores/
+  services/
+  types/
+  styles/
+
+src-tauri/
+  src/
+    commands/
+    image_processing/
+    models/
+    lib.rs
+    main.rs
+
+docs/
+  architecture/
+  development/
+```
+
+### 6.4 Contratos y unidades
+
+- Datos de imagen: píxeles y RGBA.
+- Bastidor: dimensiones en milímetros.
+- Escala de imagen: relación explícita entre px y mm; no asumir DPI físico si no está embebido y validado.
+- Los objetos y puntadas futuros utilizarán coordenadas físicas normalizadas en mm.
+- La conversión a unidades de formato PES/PEC solo ocurrirá en el módulo de exportación.
+- No mezclar coordenadas de pantalla con coordenadas del documento.
+
+---
+
+## 7. Dependencias: selección y momento de incorporación
+
+No instalar todo el roadmap al comenzar. Inspeccionar `package.json`, `Cargo.toml`, lockfiles y Tauri capabilities antes de cambiar dependencias. Instalar solo lo que falte.
+
+### 7.1 Frontend
+
+| Paquete | Uso | Decisión |
+|---|---|---|
+| `react-router` | Navegación | Conservar si ya está instalado |
+| `zustand` | Estado compartido | Necesario para flujo/favoritos |
+| `sonner` | Toasts | Instalar si falta |
+| `lucide-react` | Iconos | Instalar si falta |
+| `@tauri-apps/api` | Invoke y utilidades Tauri | Verificar |
+| `@tauri-apps/plugin-dialog` | Diálogo nativo de imágenes | Verificar e instalar si falta |
+
+Sonner ofrece notificaciones toast dentro de la aplicación; no son notificaciones push del sistema operativo. Debe existir un único `Toaster` global.
+
+### 7.2 Rust: primera entrega
+
+| Crate | Uso | Decisión |
+|---|---|---|
+| `image` | Decodificación/representación y operaciones básicas PNG/JPEG/WebP | Incorporar |
+| `libimgquant` | Reducción de colores RGBA | Evaluar e incorporar si supera pruebas |
+| `palette` | Espacios de color y tolerancia perceptual del fondo | Incorporar si se usa el muestreo perceptual |
+| `serde` + derive | DTOs | Verificar/incorporar |
+| `serde_json` | Persistencia/serialización JSON | Verificar/incorporar |
+| `thiserror` | Errores tipados | Recomendado |
+| `tracing` | Diagnóstico estructurado | Reutilizar si existe; agregar si hace falta |
+
+`fast_image_resize` no es obligatorio inicialmente. Usar primero la capacidad de resize disponible en `image`; incorporar una biblioteca SIMD especializada solo después de medir que el redimensionamiento de previews es un cuello de botella.
+
+`base64` solo será necesario si el contrato de preview elegido devuelve data URLs. Elegir la estrategia de transporte con cuidado; no añadirlo por anticipado.
+
+### 7.3 Rust: etapas posteriores
+
+| Crate / proyecto | Uso futuro | Estado |
+|---|---|---|
+| `vtracer` | Vectorización raster → SVG | Candidato principal; evaluar configuración y calidad |
+| `clipper2-rust` | Booleanas, offset, simplificación y geometría | Candidato fuerte para el motor vectorial |
+| `rayon` | Paralelismo de operaciones CPU-bound | Solo tras profiling |
+| `fast_image_resize` | Resize SIMD | Solo tras medir necesidad |
+| `oxideav-embroidery` | Lectura/decodificación PEC/PES y referencia | Experimental; no asumir exportación PES 4.0 completa |
+| `EmbroideryCraft` | Estudio de algoritmos de puntadas | Referencia de investigación; no incorporar como dependencia |
+
+Fuentes:
+- VTracer: https://docs.rs/vtracer/latest/vtracer/
+- Clipper2 Rust: https://docs.rs/clipper2-rust/latest/clipper2_rust/
+- image: https://docs.rs/image/latest/image/
+- fast_image_resize: https://docs.rs/fast_image_resize/latest/fast_image_resize/
+- palette: https://docs.rs/palette/latest/palette/
+- libimgquant: https://docs.rs/libimgquant/latest/libimgquant/
+- oxideav-embroidery: https://docs.rs/oxideav-embroidery/0.0.4/
+- EmbroideryCraft: https://github.com/fcroisetiere/embroiderycraft
+
+### 7.4 Criterio obligatorio antes de agregar una dependencia
+
+Verificar:
+
+- Actividad/mantenimiento y versión disponible.
+- Compatibilidad con la versión estable de Rust del proyecto.
+- MSRV declarado.
+- Licencia y dependencias transitivas.
+- API real y capacidad necesaria.
+- Tamaño/impacto de compilación.
+- Pruebas con fixtures del proyecto.
+- Alternativa ya existente en el stack.
+
+No fijar versiones desde memoria; usar la versión compatible actual y registrar el motivo.
+
+---
+
+## 8. Vectorización futura
+
+La vectorización no pertenece a la primera entrega, pero debe orientar las decisiones del pipeline de imagen.
+
+### 8.1 VTracer
+
+VTracer es un candidato principal para convertir imágenes raster en SVG. La versión 1.0 documenta una arquitectura por etapas —segmentación, ajuste de curvas, ajuste de color y optimización de salida— y puede usarse como biblioteca Rust.
+
+Documentación: https://docs.rs/vtracer/latest/vtracer/
+
+Puntos a evaluar con imágenes reales:
+
+- `Hierarchical::Cutout` frente a modos alternativos.
+- Conservación de huecos y zonas transparentes.
+- Segmentación por color.
+- Cantidad mínima de regiones.
+- Suavizado y fidelidad de curvas.
+- Ruido, puntos aislados y regiones diminutas.
+- Orden/capas y solapamientos.
+- Rendimiento con resoluciones de logos reales.
+
+No asumir que cualquier SVG generado por VTracer ya es apto para bordado.
+
+### 8.2 Geometría y booleanas
+
+`clipper2-rust` ofrece operaciones de intersección, unión, diferencia, XOR, offset, clipping rectangular, simplificación y representación jerárquica de polígonos con huecos.
+
+Documentación: https://docs.rs/clipper2-rust/latest/clipper2_rust/
+
+Usos futuros:
+
+- Limpiar y normalizar regiones.
+- Calcular diferencias y uniones.
+- Crear huecos.
+- Aplicar offsets.
+- Preparar contornos para relleno.
+- Detectar y gestionar intersecciones.
+
+No eliminar automáticamente todas las superposiciones: algunas son intencionales en digitalización. Las reglas deberán depender del tipo de objeto, secuencia y estrategia de cobertura.
+
+### 8.3 Cuantización y limpieza
+
+La reducción de colores debe producir regiones suficientemente estables para vectorizar. El dithering suele crear variación local y puede generar muchas regiones pequeñas; por defecto se desactiva para una salida orientada a bordado.
+
+La limpieza de componentes pequeños debe tener un umbral expresado en dimensiones físicas después de asignar escala, no solo en píxeles.
+
+---
+
+## 9. Digitalización futura: conceptos y límites
+
+La conversión de vector a puntadas es una etapa separada de la vectorización.
+
+### 9.1 Tatami / relleno
+
+Enfoque candidato:
+
+- Scanline fill para generar líneas de relleno.
+- Soporte de polígonos cóncavos y huecos.
+- Rotación del ángulo de relleno.
+- Separación/densidad configurable.
+- Entradas/salidas de cada región.
+- División de puntadas largas.
+- Secuenciación de franjas y rutas.
+- Tratamiento de islas y huecos.
+
+No afirmar que el algoritmo es “perfecto” por usar scanlines. Las geometrías complejas y la ruta de recorrido requieren validación.
+
+### 9.2 Satin
+
+El Satin requiere una columna con dos rieles/bordes o una línea central más ancho variable. La esqueletización/eje medial puede ayudar, pero no resuelve automáticamente todas las intersecciones, esquinas agudas o formas ambiguas.
+
+La detección automática puede sugerir Satin, pero el usuario debe poder corregir una clasificación incorrecta.
+
+No usar una regla única como “menor a 3,5 mm = Satin”. El ancho local y la estructura longitudinal importan.
+
+### 9.3 Underlay
+
+Debe depender de:
+
+- Tipo de objeto/puntada.
+- Geometría y ancho.
+- Material y estabilizador.
+- Densidad y cobertura superior.
+- Longitud y orientación de la columna.
+
+No aplicar un underlay universal a todos los polígonos.
+
+### 9.4 Pull compensation
+
+Compensa deformaciones físicas del tejido e hilo. El valor debe ser configurable por objeto o perfil de material y validarse con muestras.
+
+Un valor fijo como 0,2–0,4 mm puede servir como punto de experimentación, pero no es una constante universal ni garantiza una mejora determinada.
+
+### 9.5 Secuenciación y solapamientos
+
+La optimización futura puede reducir saltos y cambios de color, pero debe respetar:
+
+- Solapamientos intencionales.
+- Capas y orden de cobertura.
+- Entradas/salidas.
+- Saltos y cortes.
+- Cambios de color.
+- Estabilidad del tejido.
+- Límites de movimiento de la máquina.
+
+No prometer porcentajes de reducción de roturas de aguja sin pruebas controladas.
+
+### 9.6 Referencia de implementación
+
+EmbroideryCraft es un proyecto Rust de digitalización temprana que documenta generación running/triple, columnas Satin, rellenos Tatami con huecos, underlay y pull compensation. Su propio estado indica que está en alfa y que sus resultados aún no se han validado cosiendo en una máquina real.
+
+Repositorio: https://github.com/fcroisetiere/embroiderycraft
+
+Usarlo como material de estudio, no como garantía de calidad ni dependencia productiva.
+
+---
+
+## 10. PES / PEC: investigación y criterios de validación
+
+La carpeta DATA/samples/ contiene archivos .pes reales utilizados como muestras de investigación.
+- Son archivos originales de referencia.
+- Nunca deben modificarse, sobrescribirse ni eliminarse.
+- Deben analizarse mediante lectura binaria desde Rust.
+- No asumir que los tres archivos representan todos los casos posibles del estándar PES 4.0.
+- Los resultados del análisis deben documentarse, incluyendo offsets, bloques, dimensiones, puntadas, colores y particularidades.
+- Deben utilizarse posteriormente como fixtures de pruebas de lectura y compatibilidad.
+
+### 10.1 Concepto general
+
+PES es un formato híbrido que contiene dos áreas con propósitos distintos:
+
+- **Sección PES:** datos de diseño de alto nivel, principalmente utilizados por software de edición.
+- **Sección PEC:** datos de bordado de bajo nivel, incluidos comandos de puntadas y datos auxiliares que utilizan máquinas compatibles.
+
+La documentación de EduTechWiki explica que la sección PEC mantiene compatibilidad hacia atrás mientras versiones PES posteriores añaden información adicional alrededor de ella.
+
+Fuente técnica de referencia:
+- PES: https://edutechwiki.unige.ch/en/Embroidery_format_PES
+- PEC: https://edutechwiki.unige.ch/en/Embroidery_format_PEC
+
+Estas fuentes son documentación comunitaria/reversa, no una especificación normativa oficial completa de Brother. Contrastar con archivos reales.
+
+### 10.2 Cabecera común
+
+Los primeros 12 bytes de las versiones PES documentadas contienen:
+
+| Desplazamiento | Longitud | Contenido |
+|---|---:|---|
+| 0–3 | 4 bytes | Firma `#PES` |
+| 4–7 | 4 bytes | Versión ASCII, por ejemplo `0040` |
+| 8–11 | 4 bytes | Offset absoluto de la sección PEC, `u32` little-endian |
+
+Para una muestra con firma `#PES0040`, los bytes 0–7 corresponden a esa secuencia ASCII.
+
+El offset debe validarse antes de usarlo: debe apuntar dentro del archivo y a una estructura PEC reconocible. No leer desde posiciones calculadas por suposición.
+
+### 10.3 Diferencias entre versiones PES
+
+Punto crítico:
+
+- En PES v1, la sección de diseño utiliza bloques como `CEmbOne` y `CSewSeg`.
+- No asumir que esas estructuras describen por sí solas PES 4.0.
+- La sección de cabecera PES 4.0 incluye campos adicionales, como datos relacionados con bastidor y visualización del diseño.
+- Los campos desconocidos deben conservarse o registrarse como desconocidos; no asignar semántica sin evidencia.
+
+No confundir la sección PES de alto nivel con la sección PEC que contiene el flujo de puntadas de máquina.
+
+### 10.4 PEC
+
+La documentación técnica consultada describe una primera sección de cabecera PEC de 512 bytes. Incluye información de etiqueta `LA:`, datos de hilos/colores, dimensiones y datos de imagen/miniatura, según la disposición y versión.
+
+La codificación de puntadas PEC contempla movimientos relativos y registros cortos/largos, además de comandos como saltos, cortes, cambios de color y fin. Los detalles de bits, banderas, tamaños y offsets deben validarse por versión y por archivos reales.
+
+La documentación PEC describe miniaturas monocromáticas de 48 × 38 píxeles en el formato habitual. La distribución exacta de imágenes por color y otros campos debe comprobarse en muestras; no codificar offsets fijos sin validación.
+
+### 10.5 Unidades
+
+El futuro modelo interno usará milímetros. Algunos modelos de lectores de formatos de bordado representan movimientos de diseño en décimas de milímetro (0,1 mm). Antes de adoptar esa conversión en el escritor PES/PEC se debe validar contra archivos reales y documentación de codificación; nunca mezclar directamente píxeles, milímetros y unidades binarias.
+
+### 10.6 `oxideav-embroidery`
+
+La versión consultada `0.0.4` declara:
+
+- Decodificación de PES mediante el bloque PEC integrado.
+- Decodificación y codificación de PEC.
+- Modelo común de movimientos relativos, puntadas, saltos, cortes y cambios de color.
+- Para PES, el estado de escritura se describe como **contenedor mínimo `#PES0001`**, sin modelo de objetos vectoriales de alto nivel.
+- MSRV declarado: Rust 1.95 en la release consultada.
+
+Fuentes:
+- https://docs.rs/oxideav-embroidery/0.0.4/
+- https://github.com/OxideAV/oxideav-embroidery/releases
+
+Conclusión: candidato útil para lectura PEC/PES, contraste y aprendizaje; no tomar su escritor como exportador PES 4.0 completo.
+
+### 10.7 Corpus de referencia
+
+Mantener muestras locales fuera del repositorio cuando tengan diseños privados:
+
+```text
+research/
+  fixtures/
+    pes/
+      README.md
+      sample-01.pes
+      sample-02.pes
+```
+
+El README del corpus debe indicar para cada muestra:
+
+- Procedencia y autorización de uso.
+- Máquina o software que la generó, si se conoce.
+- Firma y versión detectadas.
+- Dimensiones, colores y conteo de puntadas observados.
+- Rasgos relevantes del diseño.
+- Resultado de los lectores independientes.
+- Si fue probada físicamente y en qué máquina.
+
+Crear un analizador binario de diagnóstico que genere JSON/Markdown. No interpretar bytes desconocidos ni modificar las muestras.
+
+### 10.8 Validación del futuro exportador
+
+Un PES generado no se considerará correcto únicamente por tener firma `#PES0040`.
+
+La validación futura incluirá:
+
+1. Estructura binaria y offsets válidos.
+2. Decodificación con lector independiente.
+3. Coherencia de dimensiones, colores, comandos y extents.
+4. Comparación de lista de puntadas antes/después de exportar.
+5. Apertura con software compatible si está disponible.
+6. Prueba física en PE460L.
+7. Prueba física en BP1430L.
+8. Registro de resultados y muestras golden.
+
+La compatibilidad observada por el propietario con PES 4.0 es un punto de partida para pruebas, no sustituto de esta validación.
+
+---
+
+## 11. Vista previa futura del bordado
+
+No construir un motor 3D de hilos en la primera versión.
+
+En una etapa posterior, el simulador 2D puede representar cada puntada como un trazo:
+
+- Color tomado del hilo asignado.
+- Grosor visual aproximado.
+- Dirección y orientación de la puntada.
+- Variación sutil de sombreado para simular hilo.
+- Densidad y separación.
+- Saltos no representados como hilo bordado.
+- Cambios de color claramente separados.
+
+Canvas 2D es el primer candidato para renderizar miles de segmentos y mantener fluidez. SVG seguirá siendo adecuado para la edición de regiones vectoriales. La elección final debe confirmarse con profiling y pruebas de interacción.
+
+La visualización es una simulación orientativa; no debe presentarse como predicción exacta del resultado físico.
+
+---
+
+## 12. Sistema visual y agentes
+
+El proyecto ya contiene reglas para agentes, herramientas de Impeccable y referencias CSS. Esas convenciones son la fuente de verdad visual.
+
+Antes de modificar UI:
+
+1. Leer todas las reglas de agentes presentes en el repositorio.
+2. Inspeccionar y respetar la instalación existente de Impeccable.
+3. Inicializar la configuración local `.impeccable` utilizando el procedimiento documentado por la versión instalada.
+4. Leer y reutilizar `styles/base.css`.
+5. Leer y reutilizar `styles/app-shell.css` (confirmar la ruta/nombre real; no crear un duplicado por una diferencia tipográfica).
+6. Leer y reutilizar `styles/content-gutters.css`.
+7. Revisar cualquier otro token, guía, skill o referencia visual instalada.
+8. Usar Impeccable para planificar, implementar y auditar la interfaz.
+
+No crear un segundo sistema visual, duplicar tokens, sobrescribir la guía base ni reemplazar archivos de referencia. Si un cambio a estos archivos parece necesario, justificarlo y limitarlo.
+
+La interfaz debe ser profesional, funcional, sobria y orientada a tareas. Evitar estética genérica de dashboard, gradientes decorativos, glassmorphism, sombras exageradas, animaciones sin propósito, exceso de tarjetas y controles gigantes.
+
+---
+
+## 13. Documentación y estándares de ingeniería
+
+La documentación del repositorio debe mantenerse junto al código:
+
+- `README.md`: descripción del producto, stack, requisitos, instalación, ejecución, pruebas, arquitectura y estado actual.
+- Diagramas Mermaid: arquitectura, flujo de importación/procesamiento y comunicación React–Tauri–Rust.
+- Documentación de arquitectura: decisiones y límites por módulo.
+- Comentarios/docstrings: explicar responsabilidad, invariantes, unidades, errores y decisiones no obvias.
+- Tests: demostrar comportamiento y no solo compilar.
+
+Cada archivo de código nuevo debe tener una responsabilidad clara y estar ubicado en el módulo correcto. Evitar archivos monolíticos y capas ceremoniales sin utilidad.
+
+No documentar como implementada una funcionalidad que solo esté planificada.
+
+---
+
+## 14. Referencias principales
+
+### Hardware Brother
+
+- PE460L, manual oficial:  
+  https://www.brother.com.ar/-/media/brother/product-catalog-media/documents/2021/12/03/15/06/pe460l_manual-instrucciones.pdf
+- BP1430L, ficha oficial:  
+  https://www.brother.cl/-/media/brother/product-catalog-media/documents/2020/12/03/10/22/cl_bp1430l.pdf
+
+### Formato PES / PEC
+
+- EduTechWiki PES: https://edutechwiki.unige.ch/en/Embroidery_format_PES
+- EduTechWiki PEC: https://edutechwiki.unige.ch/en/Embroidery_format_PEC
+- FileFormat PES overview: https://docs.fileformat.com/misc/pes/
+- PyEmbroidery: https://github.com/EmbroidePy/pyembroidery
+- oxideav-embroidery: https://github.com/OxideAV/oxideav-embroidery
+
+### Rust e imagen
+
+- image: https://docs.rs/image/latest/image/
+- libimgquant: https://docs.rs/libimgquant/latest/libimgquant/
+- palette: https://docs.rs/palette/latest/palette/
+- fast_image_resize: https://docs.rs/fast_image_resize/latest/fast_image_resize/
+- VTracer: https://docs.rs/vtracer/latest/vtracer/
+- Clipper2 Rust: https://docs.rs/clipper2-rust/latest/clipper2_rust/
+- EmbroideryCraft: https://github.com/fcroisetiere/embroiderycraft
+
+### Tauri
+
+- Dialog plugin: https://v2.tauri.app/plugin/dialog/
+- Tauri Commands: https://v2.tauri.app/develop/calling-rust/
+
+---
+
+## 15. Registro de decisiones y pendientes
+
+### Decisiones actuales
+
+- Aplicación local de escritorio con Tauri 2.
+- React + TypeScript + Vite en frontend y Rust para procesamiento.
+- React Router para rutas internas.
+- Zustand para estado de flujo y preferencias.
+- Sonner para notificaciones toast.
+- Lucide React para iconos.
+- Tauri Dialog para abrir imágenes.
+- SVG para edición vectorial futura y Canvas 2D para simulación futura.
+- No hay selección de máquina en el paso de bastidor.
+- Favoritos se muestran primero y persisten localmente.
+- Imagen original inmutable y pipeline no destructivo.
+- Primera etapa termina en preparación de imagen; vectorización y PES son fases posteriores.
+
+### Pendientes que no deben resolverse inventando datos
+
+- Verificar con documentación y pruebas si la PE460L expone exactamente las tres áreas pequeñas como presets independientes.
+- Confirmar compatibilidad de cualquier bastidor/accesorio pequeño con BP1430L antes de etiquetarlo como compatible.
+- Confirmar perfiles de color y orientación EXIF de formatos de imagen en la implementación.
+- Probar métodos de limpieza de ruido que preserven bordes de logos y texto.
+- Definir umbrales de eliminación de componentes pequeños después de vectorizar.
+- Conseguir y documentar muestras PES/PEC autorizadas de ambas máquinas.
+- Validar en detalle la estructura PES 4.0 y los campos adicionales del encabezado.
+- Diseñar el modelo intermedio de objetos/puntadas antes de implementar Satin/Tatami.
+- Probar archivos exportados físicamente antes de declarar compatibilidad productiva.
+
+---
+
+**Regla final:** cuando una decisión técnica no esté respaldada por el documento, una prueba o una fuente verificable, marcarla como pendiente. La prioridad es producir un resultado confiable y profesional, no aparentar que el motor ya resuelve problemas que todavía no se han validado.

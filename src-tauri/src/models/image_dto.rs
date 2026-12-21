@@ -1,0 +1,59 @@
+use serde::Serialize;
+
+/// Metadatos de la imagen importada que recibe el frontend.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageSourceDto {
+    pub source_id: String,
+    pub file_name: String,
+    pub width: u32,
+    pub height: u32,
+    /// Formato detectado por contenido: `png`, `jpeg` o `webp`.
+    pub format: String,
+    pub has_alpha_channel: bool,
+    pub has_transparent_pixels: bool,
+    pub file_size_bytes: u64,
+    pub preview_width: u32,
+    pub preview_height: u32,
+}
+
+/// Color de la paleta resultante de la cuantización.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaletteColorDto {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+
+/// Resultado de procesar la imagen con unos ajustes concretos.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProcessResultDto {
+    pub source_id: String,
+    pub request_id: u32,
+    pub revision: u64,
+    /// Falso si el backend descartó el resultado por ser más antiguo que otro aplicado.
+    pub applied: bool,
+    pub width: u32,
+    pub height: u32,
+    pub preview_width: u32,
+    pub preview_height: u32,
+    pub has_transparency: bool,
+    /// Colores visibles de la paleta (alfa > 0). Vacía si la reducción está desactivada.
+    pub palette: Vec<PaletteColorDto>,
+    pub color_count: u32,
+}
+
+/// Muestra de color tomada de la imagen original.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SampledColorDto {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub alpha: u8,
+    pub pixel_x: u32,
+    pub pixel_y: u32,
+}

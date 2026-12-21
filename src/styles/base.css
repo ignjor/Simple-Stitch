@@ -12,7 +12,8 @@
     --ink: #18181b;
     --ink-2: #3f3f46;
     --ink-3: #52525b;
-    --ink-4: #71717a;
+    /* Ajustado de #71717a a #6b6b74 para alcanzar 4.88:1 sobre --paper (WCAG AA). */
+    --ink-4: #6b6b74;
 
     /* Acento y foco */
     --accent: #2563eb;

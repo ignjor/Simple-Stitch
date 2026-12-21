@@ -26,7 +26,5 @@ dist-ssr
 #
 .clinerules
 .clineignore
-.impeccable
 AGENTS.md
 .agent-guides/
-DATA/
