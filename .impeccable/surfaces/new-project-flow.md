@@ -1,8 +1,8 @@
-# Surface brief — Flujo de nuevo proyecto y preparación de imagen
+# Surface brief — Flujo de nuevo proyecto y procesamiento de imagen
 
 ## Scope & mode
 
-- Targets: `src/features/home`, `src/features/new-project`, `src/features/image-import`, `src/features/hoop-selection`, `src/features/image-preparation`, `src/components/AppShell.tsx`.
+- Targets: `src/features/home`, `src/features/new-project`, `src/features/image-import`, `src/features/image-processing`, `src/features/hoop-selection`, `src/components/AppShell.tsx`.
 - Mode: Operate.
 - Audience: persona que prepara una imagen para bordar en Windows, en una sesión de escritorio concentrada.
 - Job: importar PNG/JPG/WebP, elegir un área de bastidor sin seleccionar máquina y ajustar la imagen viendo el resultado real.
@@ -30,8 +30,8 @@
 
 - Inicio: sin proyectos recientes (empty state honesto).
 - Importación: vacío, analizando, imagen válida con metadatos, cancelación sin error, error comprensible (corrupto, no compatible, demasiado grande).
+- Procesamiento: cargando resultado inicial, procesando, error inline, herramientas Mover/Región/Goma/Restaurar, tamaño de pincel, deshacer/rehacer habilitados según historial, zoom y pan con porcentaje, ajustes neutros, reducción de color con paleta, transparencia visible y comparación Original/Resultado.
 - Bastidor: catálogo con favoritos primero, selección, ajuste de ancho/alto proporcional, advertencia de exceso.
-- Preparación: cargando resultado inicial, procesando, error inline, ajustes neutros, reducción de color con paleta, transparencia visible, comparación y modos Original/Resultado.
 
 ## Constraints & open decisions
 

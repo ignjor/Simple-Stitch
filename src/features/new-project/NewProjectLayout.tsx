@@ -5,13 +5,13 @@ import { NEW_PROJECT_STEPS, type NewProjectStepId } from "./steps";
 import "./new-project.css";
 
 /**
- * Layout del flujo de nuevo proyecto: indicador de pasos y salida a preparación.
- * Los pasos futuros se muestran deshabilitados hasta cumplir requisitos.
+ * Layout del flujo de nuevo proyecto: indicador de pasos y salida a
+ * procesamiento. Los pasos que requieren imagen importada se muestran
+ * deshabilitados hasta cumplir el requisito.
  */
 export default function NewProjectLayout() {
   const location = useLocation();
   const hasSource = useProjectStore((state) => state.source !== null);
-  const hasHoop = useProjectStore((state) => state.selectedHoopId !== null);
 
   const currentStepId = NEW_PROJECT_STEPS.find((step) =>
     location.pathname.startsWith(step.path),
@@ -19,8 +19,7 @@ export default function NewProjectLayout() {
 
   const isStepAvailable = (stepId: NewProjectStepId) => {
     if (stepId === "import") return true;
-    if (stepId === "hoop") return hasSource;
-    return hasSource && hasHoop;
+    return hasSource;
   };
 
   return (

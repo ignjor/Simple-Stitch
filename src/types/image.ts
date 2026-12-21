@@ -70,3 +70,13 @@ export interface SampledColor extends RgbColor {
   pixelX: number;
   pixelY: number;
 }
+
+/** Herramienta manual que escribe en la máscara de correcciones. */
+export type EditStrokeTool = "erase" | "restore";
+
+/** Resultado de una operación de edición sobre la máscara. */
+export interface EditOutcome {
+  changedPixels: number;
+  canUndo: boolean;
+  canRedo: boolean;
+}

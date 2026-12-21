@@ -1,13 +1,7 @@
-import { Link, Navigate, useNavigate } from "react-router";
-import { ArrowLeft, ArrowRight, Star } from "lucide-react";
+import { Link, Navigate } from "react-router";
+import { ArrowLeft, Star } from "lucide-react";
 
-import {
-  COMPATIBILITY_STATUS_LABELS,
-  HOOP_PRESETS,
-  findHoopPreset,
-  sortHoopPresets,
-  summarizeCompatibility,
-} from "../../domain/hoops";
+import { HOOP_PRESETS, findHoopPreset, sortHoopPresets } from "../../domain/hoops";
 import { buildPreviewUrl } from "../../services/previewUrl";
 import { useHoopFavoritesStore } from "../../stores/hoopFavoritesStore";
 import { useProjectStore } from "../../stores/projectStore";
@@ -28,7 +22,7 @@ import HoopPreview from "./HoopPreview";
 import "./hoop.css";
 
 /**
- * Paso 2 del flujo: selección del área útil de bastidor y tamaño del diseño.
+ * Paso 3 del flujo: selección del área útil de bastidor y tamaño del diseño.
  *
  * No se solicita elegir máquina: la compatibilidad documentada (PE460L /
  * BP1430L) se muestra como metadato y las áreas no confirmadas se marcan como
@@ -36,7 +30,6 @@ import "./hoop.css";
  * usuario puede cambiar ancho o alto sin deformarla.
  */
 export default function HoopStepPage() {
-  const navigate = useNavigate();
   const source = useProjectStore((state) => state.source);
   const selectedHoopId = useProjectStore((state) => state.selectedHoopId);
   const designSize = useProjectStore((state) => state.designSize);
@@ -66,19 +59,10 @@ export default function HoopStepPage() {
           </p>
         </div>
         <div className="page-actions">
-          <Link to="/nuevo-proyecto/imagen" className="btn btn--secondary">
+          <Link to="/nuevo-proyecto/procesamiento" className="btn btn--secondary">
             <ArrowLeft size={15} aria-hidden="true" />
-            Volver a la imagen
+            Volver al procesamiento
           </Link>
-          <button
-            type="button"
-            className="btn btn--primary"
-            disabled={!selectedHoop}
-            onClick={() => navigate("/nuevo-proyecto/preparacion")}
-          >
-            Continuar a preparación
-            <ArrowRight size={15} aria-hidden="true" />
-          </button>
         </div>
       </header>
 

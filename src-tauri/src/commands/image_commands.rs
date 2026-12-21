@@ -5,15 +5,19 @@ use tauri::State;
 
 use crate::image_processing::background::sample_color_at;
 use crate::image_processing::decode::load_image_file;
+use crate::image_processing::edits::StrokeTool;
 use crate::image_processing::error::ImageProcessingError;
 use crate::image_processing::pipeline::{
-    ImageProcessingSettings, process_image as run_image_pipeline,
+    ImageProcessingSettings, process_image_with_mask as run_image_pipeline,
 };
-use crate::image_processing::preview::{PREVIEW_MAX_DIMENSION, build_preview};
+use crate::image_processing::preview::{
+    PREVIEW_MAX_DIMENSION, PreviewResampling, build_preview, build_preview_with,
+};
 use crate::image_processing::session::ImageStore;
 use crate::models::error_dto::CommandErrorDto;
 use crate::models::image_dto::{
-    ImageSourceDto, PaletteColorDto, ProcessResultDto, SampledColorDto,
+    EditResultDto, ImageSourceDto, NormalizedPointDto, PaletteColorDto, ProcessResultDto,
+    SampledColorDto,
 };
 
 /// Inspecciona, valida y decodifica una imagen seleccionada por el usuario.
@@ -23,7 +27,7 @@ use crate::models::image_dto::{
 /// inmutable en memoria y devuelve los metadatos junto con una vista previa
 /// reducida servida por el protocolo local.
 #[tauri::command]
-pub fn inspect_image(
+pub async fn inspect_image(
     path: String,
     store: State<'_, ImageStore>,
 ) -> Result<ImageSourceDto, CommandErrorDto> {
@@ -66,24 +70,27 @@ pub fn inspect_image(
 /// backend ya aplicó una petición más reciente, la vista previa no se
 /// sobrescribe y la respuesta devuelve `applied = false`.
 #[tauri::command]
-pub fn process_image(
+pub async fn process_image(
     source_id: String,
     settings: ImageProcessingSettings,
     request_id: u32,
     store: State<'_, ImageStore>,
 ) -> Result<ProcessResultDto, CommandErrorDto> {
-    let original = store
-        .original(&source_id)
+    let (original, mask) = store
+        .snapshot(&source_id)
         .ok_or_else(|| CommandErrorDto::from(ImageProcessingError::SourceNotFound))?;
 
     let started = Instant::now();
-    let processed = run_image_pipeline(&original, &settings).map_err(|error| {
+    let processed = run_image_pipeline(&original, &settings, Some(&mask)).map_err(|error| {
         eprintln!("[image] process failed code={}", error.code());
         CommandErrorDto::from(error)
     })?;
 
-    let preview =
-        build_preview(&processed.image, PREVIEW_MAX_DIMENSION).map_err(CommandErrorDto::from)?;
+    // Una imagen cuantizada se reduce con vecino más cercano para que la vista
+    // previa conserve exactamente los colores de la paleta del resultado real,
+    // sin tonos intermedios introducidos por interpolación.
+    let preview = build_result_preview(&processed.image, settings.color_reduction.enabled)
+        .map_err(CommandErrorDto::from)?;
     let preview_width = preview.width;
     let preview_height = preview.height;
 
@@ -128,7 +135,7 @@ pub fn process_image(
 
 /// Toma una muestra de color de la imagen original en coordenadas normalizadas.
 #[tauri::command]
-pub fn sample_image_color(
+pub async fn sample_image_color(
     source_id: String,
     normalized_x: f32,
     normalized_y: f32,
@@ -150,14 +157,96 @@ pub fn sample_image_color(
     })
 }
 
+/// Selecciona y elimina la región conectada a un clic mediante semilla y
+/// tolerancia de color. Las selecciones se acumulan en la máscara del origen.
+#[tauri::command]
+pub async fn select_region(
+    source_id: String,
+    normalized_x: f32,
+    normalized_y: f32,
+    settings: ImageProcessingSettings,
+    store: State<'_, ImageStore>,
+) -> Result<EditResultDto, CommandErrorDto> {
+    let outcome = store
+        .select_region(&source_id, normalized_x, normalized_y, &settings)
+        .map_err(CommandErrorDto::from)?
+        .ok_or_else(|| CommandErrorDto::from(ImageProcessingError::SourceNotFound))?;
+    eprintln!(
+        "[image] edit region changed_pixels={} can_undo={} can_redo={}",
+        outcome.changed_pixels, outcome.can_undo, outcome.can_redo
+    );
+    Ok(outcome.into())
+}
+
+/// Aplica un trazo manual (goma o restauración) sobre la máscara editable.
+///
+/// Los puntos llegan agrupados por trazo en coordenadas normalizadas; Rust
+/// rasteriza el pincel a resolución completa y registra solo los píxeles que
+/// cambiaron en el historial.
+#[tauri::command]
+pub async fn apply_edit_stroke(
+    source_id: String,
+    tool: StrokeTool,
+    brush_size: u32,
+    points: Vec<NormalizedPointDto>,
+    store: State<'_, ImageStore>,
+) -> Result<EditResultDto, CommandErrorDto> {
+    let points: Vec<(f32, f32)> = points.into_iter().map(|point| (point.x, point.y)).collect();
+    let outcome = store
+        .apply_stroke(&source_id, tool, brush_size, &points)
+        .map_err(CommandErrorDto::from)?
+        .ok_or_else(|| CommandErrorDto::from(ImageProcessingError::SourceNotFound))?;
+    eprintln!(
+        "[image] edit stroke changed_pixels={} can_undo={} can_redo={}",
+        outcome.changed_pixels, outcome.can_undo, outcome.can_redo
+    );
+    Ok(outcome.into())
+}
+
+/// Deshace la última edición manual de la máscara.
+#[tauri::command]
+pub async fn undo_edit(
+    source_id: String,
+    store: State<'_, ImageStore>,
+) -> Result<EditResultDto, CommandErrorDto> {
+    let outcome = store
+        .undo(&source_id)
+        .ok_or_else(|| CommandErrorDto::from(ImageProcessingError::SourceNotFound))?;
+    Ok(outcome.into())
+}
+
+/// Rehace la siguiente edición manual descartada por un deshacer.
+#[tauri::command]
+pub async fn redo_edit(
+    source_id: String,
+    store: State<'_, ImageStore>,
+) -> Result<EditResultDto, CommandErrorDto> {
+    let outcome = store
+        .redo(&source_id)
+        .ok_or_else(|| CommandErrorDto::from(ImageProcessingError::SourceNotFound))?;
+    Ok(outcome.into())
+}
+
 /// Libera la memoria asociada a una imagen importada.
 #[tauri::command]
-pub fn release_image(
+pub async fn release_image(
     source_id: String,
     store: State<'_, ImageStore>,
 ) -> Result<(), CommandErrorDto> {
     store.remove(&source_id);
     Ok(())
+}
+
+fn build_result_preview(
+    image: &image::RgbaImage,
+    quantized: bool,
+) -> Result<crate::image_processing::preview::PreviewImage, ImageProcessingError> {
+    let resampling = if quantized {
+        PreviewResampling::Nearest
+    } else {
+        PreviewResampling::Smooth
+    };
+    build_preview_with(image, PREVIEW_MAX_DIMENSION, resampling)
 }
 
 fn log_and_convert(error: ImageProcessingError) -> CommandErrorDto {

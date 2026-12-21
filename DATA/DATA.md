@@ -47,14 +47,18 @@ La primera entrega funcional comprende:
 3. Selección de bastidor, sin solicitar al usuario que seleccione una máquina.
 4. Catálogo de bastidores con posibilidad de marcar favoritos.
 5. Ordenar favoritos al principio de la lista, conservando el resto del catálogo.
-6. Preparación de imagen:
-   - gestión/eliminación de fondo;
+6. Procesamiento de imagen:
+   - gestión/eliminación de fondo exterior;
+   - selección de regiones interiores por semilla y tolerancia;
+   - goma y restauración manuales sobre máscara editable;
+   - deshacer y rehacer ediciones;
+   - zoom y desplazamiento del visor;
    - reducción de colores;
    - brillo y contraste;
    - ajuste de saturación cuando aporte valor;
    - limpieza de ruido;
    - definición de bordes;
-   - comparación original/resultado.
+   - comparación original/resultado con el mismo encuadre.
 7. Comunicación real React ↔ Rust para las operaciones de imagen.
 8. Pruebas automatizadas de las transformaciones implementadas.
 9. Documentación técnica y actualización del README.
@@ -192,28 +196,30 @@ flowchart TD
     H --> I[Validar y exportar PES]
 ```
 
-### Flujo implementado en la primera entrega
+### Flujo implementado (Fase 1.1)
 
 ```mermaid
 flowchart TD
     A[Inicio] --> B[Nuevo proyecto]
     B --> C[Seleccionar PNG/JPG/WebP]
     C --> D[Leer y validar imagen en Rust]
-    D --> E[Seleccionar área de bastidor]
-    E --> F[Mostrar imagen ajustada al bastidor]
-    F --> G[Preparación de imagen]
-    G --> H[Comparar original y resultado]
-    H --> I[Conservar ajustes del proyecto]
-    I --> J[Preparación completada]
+    D --> E[Procesar imagen]
+    E --> F[Fondo exterior, regiones, goma, restauración, color, tono y detalle]
+    F --> G[Comparar original y resultado con zoom y pan]
+    G --> H[Seleccionar área de bastidor]
+    H --> I[Mostrar imagen ajustada al bastidor]
+    I --> J[Conservar ajustes y ediciones del proyecto]
 ```
+
+El orden de la Fase 1.1 es **Imagen → Procesamiento → Bastidor**. La ruta antigua de preparación se retiró para no dejar navegación duplicada ni referencias incorrectas.
 
 El paso de vectorización debe quedar documentado como siguiente etapa, pero no implementar un editor falso ni generar vectores ficticios.
 
 ---
 
-## 5. Preparación de imagen: especificación funcional
+## 5. Procesamiento de imagen: especificación funcional
 
-La imagen original es la fuente inmutable. El motor opera sobre una copia de trabajo derivada de la original y de un conjunto de ajustes.
+La imagen original es la fuente inmutable. El motor opera sobre una copia de trabajo derivada de la original, de un conjunto de ajustes y de una máscara editable de correcciones manuales (selección de regiones, goma y restauración).
 
 ### 5.1 Importación y validación
 
@@ -249,7 +255,30 @@ Comportamiento inicial recomendado:
 - Mostrar la transparencia sobre un patrón de tablero, no sobre blanco sólido.
 - Permitir restablecer la operación.
 
+#### 5.2.1 Selección de regiones interiores
+
+El fondo exterior no elimina automáticamente los huecos interiores de letras como O, A, B o R. Se ofrece una modalidad diferenciada:
+
+- Hacer clic sobre cualquier región visible de la imagen (incluidos huecos interiores cerrados) para eliminarla mediante flood fill desde la semilla y tolerancia de color.
+- El color de referencia es el píxel pulsado; la tolerancia es la misma del panel Fondo.
+- Se usa conectividad 4 y solo se atraviesan píxeles con alfa > 0 dentro de la tolerancia. Los píxeles transparentes (originales, eliminados o pintados con goma) no forman parte de la región ni sirven de puente, evitando que la selección atraviese contornos o zonas ya eliminadas.
+- La región se calcula sobre la imagen base visible (fondo exterior y máscara ya aplicados); hacer clic sobre una zona ya transparente no añade historial.
+- Cada selección se acumula en la máscara sin recuperar las eliminaciones anteriores.
+- Los bordes antialias solo se eliminan si su color entra en la tolerancia elegida.
+- El usuario decide qué huecos conservar o eliminar; no se eliminan todos automáticamente.
+
 No prometer eliminación semántica perfecta de fondos complejos. Para fondos fotográficos o cabello/objetos complejos se necesitará una etapa futura con segmentación especializada, que debe evaluarse separadamente y no depender de un servicio cloud.
+
+#### 5.2.2 Goma, restauración y máscara editable
+
+- La máscara de correcciones vive en el motor Rust a resolución completa y es independiente de la imagen original.
+- Estados por píxel: sin corrección, borrar (transparente) o restaurar.
+- La goma pinta «borrar» con un pincel circular de tamaño ajustable (diámetro en píxeles de la imagen original) e indicador visual escalado al zoom.
+- Restaurar pinta «restaurar» y recupera el píxel original exacto (RGB y alfa), incluida la transparencia original; no inventa colores ni aproxima píxeles.
+- La máscara se combina con el fondo exterior y las ediciones manuales. Cambiar ajustes de color, tono o detalle no destruye las correcciones.
+- Los trazos se agrupan en el frontend y se envían una vez por gesto; Rust rasteriza segmentos con pincel circular determinista.
+- El visor muestra la transparencia sobre tablero y una previsualización provisional del trazo mientras se arrastra.
+- Deshacer y rehacer cubren selecciones de región, trazos de goma y trazos de restauración. El historial almacena deltas de píxeles (índice, estado anterior y posterior), no copias completas de la imagen ni de la máscara; una operación nueva tras deshacer descarta la rama de rehacer.
 
 ### 5.3 Reducción de colores
 
@@ -267,6 +296,8 @@ Comportamiento:
 - La cuantización no debe confundir una región transparente con un color de hilo.
 
 Candidato técnico: `libimgquant` (Rust), que trabaja con RGBA, produce paleta e índices, contempla alpha y tiene un perfil de diferencia de color basado en OKLab. Debe probarse con logos, degradados, imágenes transparentes y bordes antialias antes de adoptarlo definitivamente.
+
+Implementación Fase 1.1: `libimgquant` 3.0 con dithering desactivado por defecto. La paleta expuesta y el recuento son exactamente los colores visibles distintos que aparecen en el resultado a resolución completa (no entradas sin uso). La vista previa cuantizada se reduce con vecino más cercano para copiar píxeles reales con su alfa y no introducir tonos intermedios por interpolación; el visor aplica `image-rendering: pixelated` en ese modo. El resultado procesado a resolución completa no se altera para corregir la preview.
 
 Documentación: https://docs.rs/libimgquant/latest/libimgquant/
 
@@ -312,20 +343,22 @@ Requisito obligatorio:
 - Transparencia representada correctamente.
 - Mostrar una etiqueta clara de “Original” y “Resultado”.
 - La previsualización puede ser reducida para mantener fluidez; nunca reducir ni reemplazar el original almacenado.
+- Navegación del visor (Fase 1.1): zoom con rueda y controles visibles (100–800 % respecto al encuadre ajustado), anclado al cursor; pan cuando la imagen está ampliada; acción Ajustar; indicador de porcentaje. El zoom es solo visual y no modifica la resolución ni dispara procesamiento en Rust. El muestreo, la selección de región, los trazos y el tamaño visual del pincel usan coordenadas normalizadas de la imagen real y funcionan en cualquier nivel de zoom y desplazamiento.
 
 ### 5.8 Orden del pipeline
 
-El pipeline debe ser determinista y documentado. Orden inicial sugerido:
+El pipeline es determinista y está documentado. Orden implementado en Fase 1.1:
 
-1. Decodificar el archivo original a una representación RGBA de trabajo.
-2. Determinar/eliminar el fondo según muestra y tolerancia, manteniendo alpha.
-3. Aplicar ajustes tonales (brillo, contraste y saturación).
-4. Aplicar limpieza de ruido si se solicita.
-5. Aplicar definición de bordes si se solicita.
-6. Aplicar reducción de colores al final, si está activa, preservando alpha.
-7. Generar una previsualización reducida para la interfaz.
+1. Decodificar el archivo original a una representación RGBA de trabajo (copia derivada; original inmutable).
+2. Determinar/eliminar el fondo exterior según muestra y tolerancia, manteniendo alpha.
+3. Aplicar la máscara de correcciones: regiones seleccionadas y goma a transparente; restauración con los píxeles exactos de la original (incluida su transparencia).
+4. Aplicar ajustes tonales (brillo, contraste y saturación).
+5. Aplicar limpieza de ruido si se solicita.
+6. Aplicar definición de bordes si se solicita.
+7. Aplicar reducción de colores al final, si está activa, preservando alpha; la paleta y el recuento corresponden al resultado real.
+8. Generar una previsualización reducida para la interfaz: reescalado suave sin cuantización y vecino más cercano con cuantización; mismas dimensiones y encuadre para original y resultado.
 
-El orden podrá revisarse a partir de pruebas, pero no debe variar de manera oculta. La imagen original nunca se modifica.
+La máscara se aplica después del fondo exterior y antes de los ajustes para que cambiar color, tono o detalle nunca destruya las correcciones. El orden no debe variar de manera oculta y la imagen original nunca se modifica.
 
 ### 5.9 Estado de procesamiento
 
@@ -417,8 +450,8 @@ src/
   features/
     home/
     image-import/
+    image-processing/
     hoop-selection/
-    image-preparation/
   components/
   stores/
   services/
@@ -865,7 +898,12 @@ No documentar como implementada una funcionalidad que solo esté planificada.
 - No hay selección de máquina en el paso de bastidor.
 - Favoritos se muestran primero y persisten localmente.
 - Imagen original inmutable y pipeline no destructivo.
-- Primera etapa termina en preparación de imagen; vectorización y PES son fases posteriores.
+- Orden del flujo en Fase 1.1: Imagen → Procesamiento → Bastidor.
+- Máscara editable en Rust con estados sin corrección / borrar / restaurar e historial por deltas de píxeles; las ediciones sobreviven a cambios de ajustes y no se persisten todavía entre sesiones.
+- Selección de región por semilla y tolerancia sobre la imagen base visible, con conectividad 4 y sin atravesar píxeles transparentes.
+- Visor con zoom/pan solo visual (100–800 % del encuadre ajustado) y coordenadas normalizadas para muestreo, selección y pincel.
+- Preview cuantizada fiel a la paleta mediante reescalado por vecino más cercano; sin interpolación CSS en ese modo.
+- Primera etapa (Fase 1.1) termina en procesamiento y elección de bastidor; vectorización y PES son fases posteriores.
 
 ### Pendientes que no deben resolverse inventando datos
 

@@ -5,10 +5,11 @@ use crate::image_processing::adjustments::apply_tonal_adjustments;
 use crate::image_processing::background::remove_background_connected_to_borders;
 use crate::image_processing::edges::sharpen_edges;
 use crate::image_processing::error::ImageProcessingError;
+use crate::image_processing::mask::CorrectionMask;
 use crate::image_processing::noise::{NoiseLevel, reduce_noise};
 use crate::image_processing::quantize::quantize_image;
 
-/// Ajustes tipados que describen todas las operaciones de preparación.
+/// Ajustes tipados que describen todas las operaciones de procesamiento.
 ///
 /// Es el contrato serializable que viaja entre React y Rust (`camelCase` en
 /// JSON). Cualquier cambio aquí debe reflejarse en `src/types/image.ts` y
@@ -141,22 +142,21 @@ pub struct ProcessedImage {
     pub has_transparency: bool,
 }
 
-/// Ejecuta el pipeline determinista sobre una copia de la imagen original.
+/// Construye la imagen base antes de los ajustes tonales y de detalle.
 ///
-/// Orden (fijado por `DATA.md`):
+/// Orden:
 /// 1. Copia RGBA de la original (el original nunca se modifica).
-/// 2. Eliminación de fondo por flood fill desde bordes, si está activa y hay muestra.
-/// 3. Brillo, contraste y saturación.
-/// 4. Reducción de ruido.
-/// 5. Definición de bordes.
-/// 6. Cuantización de colores al final, si está activa.
+/// 2. Eliminación de fondo exterior por flood fill desde bordes, si está activa.
+/// 3. Máscara de correcciones: regiones seleccionadas y goma a transparente;
+///    restauración con los píxeles exactos de la original.
 ///
-/// La generación de la vista previa reducida es responsabilidad de
-/// `preview::build_preview` y se ejecuta después de este pipeline.
-pub fn process_image(
+/// Esta imagen base también sirve para calcular qué región está visible al
+/// seleccionarla con el ratón.
+pub fn prepare_base_image(
     original: &RgbaImage,
     settings: &ImageProcessingSettings,
-) -> Result<ProcessedImage, ImageProcessingError> {
+    mask: Option<&CorrectionMask>,
+) -> Result<RgbaImage, ImageProcessingError> {
     settings.validate()?;
 
     let mut working = original.clone();
@@ -170,6 +170,33 @@ pub fn process_image(
             settings.background.tolerance,
         );
     }
+
+    if let Some(mask) = mask {
+        mask.apply_to_image(original, &mut working)?;
+    }
+
+    Ok(working)
+}
+
+/// Ejecuta el pipeline determinista sobre una copia de la imagen original.
+///
+/// Orden (fijado por `DATA.md`):
+/// 1. Imagen base: copia de la original, fondo exterior y máscara.
+/// 2. Brillo, contraste y saturación.
+/// 3. Reducción de ruido.
+/// 4. Definición de bordes.
+/// 5. Cuantización de colores al final, si está activa.
+///
+/// La máscara se aplica después del fondo automático y antes de los ajustes,
+/// de modo que cambiar color, tono o detalle nunca pierde las correcciones.
+/// La generación de la vista previa reducida es responsabilidad de `preview` y
+/// se ejecuta después de este pipeline.
+pub fn process_image_with_mask(
+    original: &RgbaImage,
+    settings: &ImageProcessingSettings,
+    mask: Option<&CorrectionMask>,
+) -> Result<ProcessedImage, ImageProcessingError> {
+    let mut working = prepare_base_image(original, settings, mask)?;
 
     apply_tonal_adjustments(
         &mut working,
@@ -207,7 +234,113 @@ pub fn process_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image_processing::edits::{
+        EditHistory, StrokeTool, apply_state_to_indices, apply_stroke,
+    };
+    use crate::image_processing::mask::{EDIT_ERASE, EDIT_RESTORE, select_region_indices};
     use image::{Rgba, RgbaImage};
+
+    fn process_image(
+        original: &RgbaImage,
+        settings: &ImageProcessingSettings,
+    ) -> Result<ProcessedImage, ImageProcessingError> {
+        process_image_with_mask(original, settings, None)
+    }
+
+    const LETTER_O: [&str; 9] = [
+        " ##### ", "#     #", "#     #", "#     #", "#     #", "#     #", "#     #", "#     #",
+        " ##### ",
+    ];
+    const LETTER_A: [&str; 9] = [
+        "  ###  ", " #   # ", "#     #", "#     #", "#######", "#     #", "#     #", "#     #",
+        "#     #",
+    ];
+    const LETTER_B: [&str; 9] = [
+        "###### ", "#     #", "#     #", "#     #", "###### ", "#     #", "#     #", "#     #",
+        "###### ",
+    ];
+    const LETTER_R: [&str; 9] = [
+        "###### ", "#     #", "#     #", "#     #", "###### ", "#   #  ", "#    # ", "#     #",
+        "#     #",
+    ];
+
+    fn letter_image(rows: &[&str], foreground: [u8; 4], background: [u8; 4]) -> RgbaImage {
+        let width = rows[0].len() as u32;
+        let height = rows.len() as u32;
+        let mut image = RgbaImage::from_pixel(width, height, Rgba(background));
+        for (y, row) in rows.iter().enumerate() {
+            for (x, glyph) in row.chars().enumerate() {
+                if glyph == '#' {
+                    image.put_pixel(x as u32, y as u32, Rgba(foreground));
+                }
+            }
+        }
+        image
+    }
+
+    fn normalized_center(x: u32, y: u32, width: u32, height: u32) -> (f32, f32) {
+        (
+            (x as f32 + 0.5) / width as f32,
+            (y as f32 + 0.5) / height as f32,
+        )
+    }
+
+    fn exterior_settings(sample: [u8; 3], tolerance: u8) -> ImageProcessingSettings {
+        let mut settings = ImageProcessingSettings::default();
+        settings.background.enabled = true;
+        settings.background.sample_color = Some(SampleColor {
+            r: sample[0],
+            g: sample[1],
+            b: sample[2],
+        });
+        settings.background.tolerance = tolerance;
+        settings
+    }
+
+    #[test]
+    fn letter_o_removes_exterior_then_selected_interior_keeping_ring() {
+        let original = letter_image(&LETTER_O, [20, 20, 20, 255], [255, 255, 255, 255]);
+        let snapshot = original.clone();
+        let settings = exterior_settings([255, 255, 255], 0);
+        let mut mask = CorrectionMask::new(7, 9);
+
+        let exterior =
+            process_image_with_mask(&original, &settings, Some(&mask)).expect("pipeline válido");
+        assert_eq!(exterior.image.get_pixel(0, 0)[3], 0);
+        assert_eq!(exterior.image.get_pixel(3, 4)[3], 255);
+
+        let (x, y) = normalized_center(3, 4, 7, 9);
+        let indices = select_region_indices(&original, x, y, 0).expect("región válida");
+        let changes = apply_state_to_indices(&mut mask, &indices, EDIT_ERASE);
+        let processed =
+            process_image_with_mask(&original, &settings, Some(&mask)).expect("pipeline válido");
+
+        assert_eq!(processed.image.get_pixel(3, 4)[3], 0);
+        assert_eq!(processed.image.get_pixel(0, 0)[3], 0);
+        assert_eq!(processed.image.get_pixel(0, 4)[3], 255);
+        assert_eq!(processed.image.get_pixel(0, 4)[0], 20);
+        assert!(!changes.is_empty());
+        assert_eq!(original, snapshot);
+    }
+
+    #[test]
+    fn letter_a_removes_interior_without_damaging_edges() {
+        let original = letter_image(&LETTER_A, [15, 15, 15, 255], [250, 250, 250, 255]);
+        let settings = exterior_settings([250, 250, 250], 0);
+        let mut mask = CorrectionMask::new(7, 9);
+        let (x, y) = normalized_center(3, 3, 7, 9);
+        let indices = select_region_indices(&original, x, y, 0).expect("región válida");
+        assert!(!indices.is_empty());
+        apply_state_to_indices(&mut mask, &indices, EDIT_ERASE);
+
+        let processed =
+            process_image_with_mask(&original, &settings, Some(&mask)).expect("pipeline válido");
+        assert_eq!(processed.image.get_pixel(3, 3)[3], 0);
+        // Contorno, esquinas antialias y travesaño permanecen opacos.
+        assert_eq!(processed.image.get_pixel(3, 4)[3], 255);
+        assert_eq!(processed.image.get_pixel(0, 4)[3], 255);
+        assert_eq!(processed.image.get_pixel(3, 4)[0], 15);
+    }
 
     fn fixture() -> RgbaImage {
         let mut image = RgbaImage::new(7, 7);
@@ -362,5 +495,194 @@ mod tests {
         let mut invalid_sharpness = ImageProcessingSettings::default();
         invalid_sharpness.adjustments.sharpness = 101;
         assert!(process_image(&original, &invalid_sharpness).is_err());
+    }
+
+    #[test]
+    fn letter_b_selects_both_counters_independently_and_accumulates() {
+        let original = letter_image(&LETTER_B, [25, 25, 25, 255], [255, 255, 255, 255]);
+        let settings = exterior_settings([255, 255, 255], 0);
+        let mut mask = CorrectionMask::new(7, 9);
+        let mut history = EditHistory::new();
+
+        let first_center = normalized_center(3, 2, 7, 9);
+        let first = select_region_indices(&original, first_center.0, first_center.1, 0)
+            .expect("región válida");
+        history.record(apply_state_to_indices(&mut mask, &first, EDIT_ERASE));
+
+        let after_first =
+            process_image_with_mask(&original, &settings, Some(&mask)).expect("pipeline válido");
+        assert_eq!(after_first.image.get_pixel(3, 2)[3], 0);
+        assert_eq!(after_first.image.get_pixel(3, 6)[3], 255);
+
+        let second_center = normalized_center(3, 6, 7, 9);
+        let second = select_region_indices(&original, second_center.0, second_center.1, 0)
+            .expect("región válida");
+        history.record(apply_state_to_indices(&mut mask, &second, EDIT_ERASE));
+
+        let after_second =
+            process_image_with_mask(&original, &settings, Some(&mask)).expect("pipeline válido");
+        assert_eq!(after_second.image.get_pixel(3, 2)[3], 0);
+        assert_eq!(after_second.image.get_pixel(3, 6)[3], 0);
+        assert_eq!(after_second.image.get_pixel(0, 4)[3], 255);
+
+        history.undo(&mut mask);
+        let after_undo =
+            process_image_with_mask(&original, &settings, Some(&mask)).expect("pipeline válido");
+        assert_eq!(after_undo.image.get_pixel(3, 2)[3], 0);
+        assert_eq!(after_undo.image.get_pixel(3, 6)[3], 255);
+
+        history.redo(&mut mask);
+        let after_redo =
+            process_image_with_mask(&original, &settings, Some(&mask)).expect("pipeline válido");
+        assert_eq!(after_redo.image.get_pixel(3, 2)[3], 0);
+        assert_eq!(after_redo.image.get_pixel(3, 6)[3], 0);
+    }
+
+    #[test]
+    fn letter_r_removes_counter_and_keeps_outline() {
+        let original = letter_image(&LETTER_R, [30, 30, 30, 255], [255, 255, 255, 255]);
+        let settings = exterior_settings([255, 255, 255], 0);
+        let mut mask = CorrectionMask::new(7, 9);
+        let (x, y) = normalized_center(3, 2, 7, 9);
+        let indices = select_region_indices(&original, x, y, 0).expect("región válida");
+        apply_state_to_indices(&mut mask, &indices, EDIT_ERASE);
+
+        let processed =
+            process_image_with_mask(&original, &settings, Some(&mask)).expect("pipeline válido");
+        assert_eq!(processed.image.get_pixel(3, 2)[3], 0);
+        assert_eq!(processed.image.get_pixel(0, 2)[3], 255);
+        assert_eq!(processed.image.get_pixel(0, 6)[3], 255);
+        assert_eq!(processed.image.get_pixel(3, 4)[3], 255);
+    }
+
+    #[test]
+    fn flat_logos_on_white_and_colored_backgrounds_keep_their_colors() {
+        let two_color = letter_image(&LETTER_O, [200, 40, 40, 255], [30, 90, 180, 255]);
+        let settings = exterior_settings([30, 90, 180], 0);
+        let processed = process_image(&two_color, &settings).expect("pipeline válido");
+        assert_eq!(processed.image.get_pixel(0, 0)[3], 0);
+        assert_eq!(processed.image.get_pixel(0, 4)[3], 255);
+        assert_eq!(
+            [
+                processed.image.get_pixel(0, 4)[0],
+                processed.image.get_pixel(0, 4)[1],
+                processed.image.get_pixel(0, 4)[2]
+            ],
+            [200, 40, 40]
+        );
+
+        let mut three_color = RgbaImage::from_pixel(7, 7, Rgba([255, 255, 255, 255]));
+        for y in 1..6 {
+            for x in 1..6 {
+                let on_ring = y == 1 || y == 5 || x == 1 || x == 5;
+                three_color.put_pixel(
+                    x,
+                    y,
+                    if on_ring {
+                        Rgba([20, 150, 60, 255])
+                    } else {
+                        Rgba([240, 200, 30, 255])
+                    },
+                );
+            }
+        }
+        let white_settings = exterior_settings([255, 255, 255], 0);
+        let mut mask = CorrectionMask::new(7, 7);
+        let (x, y) = normalized_center(3, 3, 7, 7);
+        let indices = select_region_indices(&three_color, x, y, 0).expect("región válida");
+        apply_state_to_indices(&mut mask, &indices, EDIT_ERASE);
+        let processed = process_image_with_mask(&three_color, &white_settings, Some(&mask))
+            .expect("pipeline válido");
+        assert_eq!(processed.image.get_pixel(0, 0)[3], 0);
+        assert_eq!(processed.image.get_pixel(1, 3)[3], 255);
+        assert_eq!(
+            [
+                processed.image.get_pixel(1, 3)[0],
+                processed.image.get_pixel(1, 3)[1],
+                processed.image.get_pixel(1, 3)[2]
+            ],
+            [20, 150, 60]
+        );
+        assert_eq!(processed.image.get_pixel(3, 3)[3], 0);
+    }
+
+    #[test]
+    fn erase_and_restore_strokes_recover_exact_original_pixels_and_alpha() {
+        let original = RgbaImage::from_fn(8, 8, |x, y| {
+            let alpha = match (x + y) % 4 {
+                0 => 0,
+                1 => 128,
+                _ => 255,
+            };
+            Rgba([(x * 20) as u8, (y * 25) as u8, 90, alpha])
+        });
+        let snapshot = original.clone();
+        let center = normalized_center(4, 4, 8, 8);
+        let settings = ImageProcessingSettings::default();
+        let mut mask = CorrectionMask::new(8, 8);
+
+        let erased =
+            apply_stroke(&mut mask, StrokeTool::Erase, 7, &[center]).expect("trazo válido");
+        assert!(!erased.is_empty());
+        let processed =
+            process_image_with_mask(&original, &settings, Some(&mask)).expect("pipeline válido");
+        assert_eq!(processed.image.get_pixel(4, 4)[3], 0);
+        assert_eq!(processed.image.get_pixel(3, 4)[3], 0);
+
+        apply_stroke(&mut mask, StrokeTool::Restore, 7, &[center]).expect("trazo válido");
+        let restored =
+            process_image_with_mask(&original, &settings, Some(&mask)).expect("pipeline válido");
+        assert_eq!(restored.image, original);
+        assert_eq!(original, snapshot);
+    }
+
+    #[test]
+    fn restore_recovers_original_semitransparent_pixel_after_exterior_removal() {
+        let mut original = RgbaImage::from_pixel(3, 3, Rgba([240, 240, 240, 255]));
+        original.put_pixel(0, 0, Rgba([240, 240, 240, 128]));
+        let snapshot = original.clone();
+        let settings = exterior_settings([240, 240, 240], 0);
+
+        let removed = process_image(&original, &settings).expect("pipeline válido");
+        assert_eq!(removed.image.get_pixel(0, 0)[3], 0);
+
+        let mut mask = CorrectionMask::new(3, 3);
+        apply_state_to_indices(&mut mask, &[0], EDIT_RESTORE);
+        let restored =
+            process_image_with_mask(&original, &settings, Some(&mask)).expect("pipeline válido");
+        assert_eq!(*restored.image.get_pixel(0, 0), Rgba([240, 240, 240, 128]));
+        assert_eq!(restored.image.get_pixel(1, 0)[3], 0);
+        assert_eq!(original, snapshot);
+    }
+
+    #[test]
+    fn mask_corrections_survive_tone_color_and_detail_changes() {
+        let original = letter_image(&LETTER_O, [20, 20, 20, 255], [255, 255, 255, 255]);
+        let snapshot = original.clone();
+        let mut mask = CorrectionMask::new(7, 9);
+        let interior = (4 * 7 + 3) as u32;
+        apply_state_to_indices(&mut mask, &[interior], EDIT_ERASE);
+        apply_state_to_indices(&mut mask, &[0], EDIT_RESTORE);
+
+        let mut settings = exterior_settings([255, 255, 255], 0);
+        settings.adjustments.brightness = 40;
+        settings.adjustments.contrast = 20;
+        settings.adjustments.saturation = 10;
+        settings.adjustments.sharpness = 50;
+        settings.noise_reduction = NoiseLevel::High;
+        settings.color_reduction.enabled = true;
+        settings.color_reduction.max_colors = 4;
+
+        let processed =
+            process_image_with_mask(&original, &settings, Some(&mask)).expect("pipeline válido");
+        assert_eq!(processed.image.get_pixel(3, 4)[3], 0);
+        assert_eq!(processed.image.get_pixel(0, 0)[3], 255);
+        assert_eq!(processed.image.get_pixel(0, 8)[3], 0);
+
+        let neutral =
+            process_image_with_mask(&original, &settings, Some(&mask)).expect("pipeline válido");
+        assert_eq!(neutral.image.get_pixel(3, 4)[3], 0);
+        assert_eq!(*neutral.image.get_pixel(0, 0), Rgba([255, 255, 255, 255]));
+        assert_eq!(original, snapshot);
     }
 }

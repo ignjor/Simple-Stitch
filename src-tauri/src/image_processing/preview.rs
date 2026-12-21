@@ -15,6 +15,17 @@ pub struct PreviewImage {
     pub height: u32,
 }
 
+/// Método de reescalado para reducir la imagen a la resolución de vista previa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewResampling {
+    /// Interpolación triangular para imágenes sin paleta; suaviza bordes.
+    Smooth,
+    /// Vecino más cercano para imágenes cuantizadas: cada píxel de la preview
+    /// es una copia exacta de un píxel real y conserva los colores de la
+    /// paleta sin introducir tonos intermedios por interpolación.
+    Nearest,
+}
+
 /// Calcula las dimensiones de la vista previa conservando la proporción.
 ///
 /// Es determinista y se usa igual para el original y para el resultado, de
@@ -33,17 +44,33 @@ pub fn preview_dimensions(width: u32, height: u32, max_dimension: u32) -> (u32, 
     (target_width, target_height)
 }
 
-/// Reduce la imagen a la resolución de vista previa y la codifica en PNG.
+/// Reduce la imagen a la resolución de vista previa con suavizado y la
+/// codifica en PNG. Se usa para el original y para resultados sin cuantizar.
 pub fn build_preview(
     image: &RgbaImage,
     max_dimension: u32,
+) -> Result<PreviewImage, ImageProcessingError> {
+    build_preview_with(image, max_dimension, PreviewResampling::Smooth)
+}
+
+/// Reduce la imagen a la resolución de vista previa con el método indicado y
+/// la codifica en PNG. Las dimensiones son siempre las mismas para original y
+/// resultado, de modo que la comparación comparte encuadre.
+pub fn build_preview_with(
+    image: &RgbaImage,
+    max_dimension: u32,
+    resampling: PreviewResampling,
 ) -> Result<PreviewImage, ImageProcessingError> {
     let (target_width, target_height) =
         preview_dimensions(image.width(), image.height(), max_dimension);
     let resized = if target_width == image.width() && target_height == image.height() {
         image.clone()
     } else {
-        imageops::resize(image, target_width, target_height, FilterType::Triangle)
+        let filter = match resampling {
+            PreviewResampling::Smooth => FilterType::Triangle,
+            PreviewResampling::Nearest => FilterType::Nearest,
+        };
+        imageops::resize(image, target_width, target_height, filter)
     };
     let png = encode_png(&resized)?;
     Ok(PreviewImage {
@@ -92,5 +119,45 @@ mod tests {
         assert_eq!((preview.width, preview.height), (20, 10));
         let decoded = image::load_from_memory(&preview.png).expect("PNG decodificable");
         assert_eq!((decoded.width(), decoded.height()), (20, 10));
+    }
+
+    #[test]
+    fn nearest_preview_keeps_only_palette_colors_and_transparency() {
+        let palette = [[255, 0, 0, 255], [0, 0, 255, 255]];
+        let mut image = RgbaImage::new(80, 40);
+        for y in 0..40 {
+            for x in 0..80 {
+                let color = if y >= 30 {
+                    [0, 0, 0, 0]
+                } else if x < 40 {
+                    palette[0]
+                } else {
+                    palette[1]
+                };
+                image.put_pixel(x, y, Rgba(color));
+            }
+        }
+
+        let preview =
+            build_preview_with(&image, 40, PreviewResampling::Nearest).expect("preview válida");
+        assert_eq!((preview.width, preview.height), (40, 20));
+        let decoded = image::load_from_memory(&preview.png)
+            .expect("PNG decodificable")
+            .to_rgba8();
+
+        let mut transparent_pixels = 0;
+        for pixel in decoded.pixels() {
+            if pixel[3] == 0 {
+                transparent_pixels += 1;
+                continue;
+            }
+            let color = [pixel[0], pixel[1], pixel[2], pixel[3]];
+            assert!(
+                palette.contains(&color),
+                "color ajeno a la paleta en la preview: {color:?}"
+            );
+        }
+        assert_eq!(transparent_pixels, 40 * 5);
+        assert_eq!(decoded.dimensions(), preview_dimensions(80, 40, 40));
     }
 }

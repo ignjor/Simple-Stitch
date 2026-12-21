@@ -16,7 +16,7 @@ pub struct SampledColor {
     pub pixel_y: u32,
 }
 
-/// Elimina el fondo conectado a los bordes de la imagen (flood fill).
+/// Elimina el fondo conectado a los bordes de la imagen (flood fill 4-conexo).
 ///
 /// Un píxel coincide con el fondo si es totalmente transparente o si su
 /// distancia ponderada al color de muestra es menor o igual que la tolerancia
@@ -34,37 +34,66 @@ pub fn remove_background_connected_to_borders(
     }
 
     let threshold = tolerance_threshold(tolerance);
+    let mut seeds = Vec::with_capacity(((width + height) * 2) as usize);
+    for x in 0..width {
+        seeds.push((x, 0));
+        seeds.push((x, height - 1));
+    }
+    for y in 0..height {
+        seeds.push((0, y));
+        seeds.push((width - 1, y));
+    }
+
+    let indices = {
+        let source: &RgbaImage = image;
+        flood_fill_from(width, height, &seeds, &mut |x, y| {
+            let pixel = source.get_pixel(x, y);
+            pixel[3] == 0 || color_distance([pixel[0], pixel[1], pixel[2]], sample) <= threshold
+        })
+    };
+
+    for index in indices {
+        let x = index % width;
+        let y = index / width;
+        image.get_pixel_mut(x, y)[3] = 0;
+    }
+}
+
+/// Recorrido en anchura 4-conexo compartido por la eliminación de fondo y la
+/// selección de regiones.
+///
+/// Devuelve los índices de píxeles alcanzables desde alguna semilla a través
+/// de píxeles para los que `is_match` devuelve verdadero, en orden determinista
+/// de descubrimiento. Las semillas fuera de rango o que no coinciden se
+/// ignoran; nunca se visita dos veces un píxel.
+pub fn flood_fill_from(
+    width: u32,
+    height: u32,
+    seeds: &[(u32, u32)],
+    is_match: &mut dyn FnMut(u32, u32) -> bool,
+) -> Vec<u32> {
+    if width == 0 || height == 0 {
+        return Vec::new();
+    }
     let total = (width as usize) * (height as usize);
     let mut visited = vec![false; total];
     let mut queue: VecDeque<(u32, u32)> = VecDeque::new();
+    let mut result = Vec::new();
 
-    for x in 0..width {
-        try_seed(image, sample, threshold, &mut visited, &mut queue, x, 0);
-        try_seed(
-            image,
-            sample,
-            threshold,
-            &mut visited,
-            &mut queue,
-            x,
-            height - 1,
-        );
-    }
-    for y in 0..height {
-        try_seed(image, sample, threshold, &mut visited, &mut queue, 0, y);
-        try_seed(
-            image,
-            sample,
-            threshold,
-            &mut visited,
-            &mut queue,
-            width - 1,
-            y,
-        );
+    for &(x, y) in seeds {
+        if x >= width || y >= height {
+            continue;
+        }
+        let index = (y as usize) * (width as usize) + x as usize;
+        if visited[index] || !is_match(x, y) {
+            continue;
+        }
+        visited[index] = true;
+        queue.push_back((x, y));
     }
 
     while let Some((x, y)) = queue.pop_front() {
-        image.get_pixel_mut(x, y)[3] = 0;
+        result.push((y as usize * width as usize + x as usize) as u32);
 
         let neighbors = [
             (x.wrapping_sub(1), y, x > 0),
@@ -77,38 +106,15 @@ pub fn remove_background_connected_to_borders(
                 continue;
             }
             let index = (next_y as usize) * (width as usize) + next_x as usize;
-            if visited[index] {
+            if visited[index] || !is_match(next_x, next_y) {
                 continue;
             }
-            if pixel_matches(image, next_x, next_y, sample, threshold) {
-                visited[index] = true;
-                queue.push_back((next_x, next_y));
-            }
+            visited[index] = true;
+            queue.push_back((next_x, next_y));
         }
     }
-}
 
-fn pixel_matches(image: &RgbaImage, x: u32, y: u32, sample: [u8; 3], threshold: f32) -> bool {
-    let pixel = image.get_pixel(x, y);
-    pixel[3] == 0 || color_distance([pixel[0], pixel[1], pixel[2]], sample) <= threshold
-}
-
-fn try_seed(
-    image: &RgbaImage,
-    sample: [u8; 3],
-    threshold: f32,
-    visited: &mut [bool],
-    queue: &mut VecDeque<(u32, u32)>,
-    x: u32,
-    y: u32,
-) {
-    let (width, _) = image.dimensions();
-    let index = (y as usize) * (width as usize) + x as usize;
-    if visited[index] || !pixel_matches(image, x, y, sample, threshold) {
-        return;
-    }
-    visited[index] = true;
-    queue.push_back((x, y));
+    result
 }
 
 /// Toma una muestra de color de la imagen original en coordenadas normalizadas.

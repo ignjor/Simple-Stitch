@@ -2,11 +2,14 @@ import { invoke } from "@tauri-apps/api/core";
 
 import { toUiError, type UiError } from "../types/errors";
 import type {
+  EditOutcome,
+  EditStrokeTool,
   ImageProcessingSettings,
   ImageSourceInfo,
   ProcessResult,
   SampledColor,
 } from "../types/image";
+import type { NormalizedPoint } from "../utils/geometry";
 
 /** Error normalizado de los comandos de imagen. */
 export class ImageServiceError extends Error {
@@ -36,7 +39,7 @@ export function inspectImage(path: string): Promise<ImageSourceInfo> {
 }
 
 /**
- * Ejecuta el pipeline de preparación en Rust sobre la copia derivada.
+ * Ejecuta el pipeline de procesamiento en Rust sobre la copia derivada.
  *
  * `requestId` debe ser creciente; el backend descarta resultados anteriores a
  * la última petición aplicada.
@@ -51,6 +54,53 @@ export function processImage(
     settings,
     requestId,
   });
+}
+
+/**
+ * Elimina la región conectada que contiene el punto indicado (coordenadas
+ * normalizadas 0..1) sobre la imagen base visible: fondo exterior y máscara
+ * actuales, con la tolerancia de los ajustes.
+ */
+export function selectRegion(
+  sourceId: string,
+  normalizedX: number,
+  normalizedY: number,
+  settings: ImageProcessingSettings,
+): Promise<EditOutcome> {
+  return invokeCommand<EditOutcome>("select_region", {
+    sourceId,
+    normalizedX,
+    normalizedY,
+    settings,
+  });
+}
+
+/**
+ * Envía un trazo agrupado de goma o restauración sobre la máscara editable.
+ * El tamaño del pincel se expresa en píxeles de la imagen original.
+ */
+export function applyEditStroke(
+  sourceId: string,
+  tool: EditStrokeTool,
+  brushSize: number,
+  points: NormalizedPoint[],
+): Promise<EditOutcome> {
+  return invokeCommand<EditOutcome>("apply_edit_stroke", {
+    sourceId,
+    tool,
+    brushSize,
+    points,
+  });
+}
+
+/** Deshace la última edición manual de la máscara. */
+export function undoEdit(sourceId: string): Promise<EditOutcome> {
+  return invokeCommand<EditOutcome>("undo_edit", { sourceId });
+}
+
+/** Rehace la siguiente edición manual descartada por un deshacer. */
+export function redoEdit(sourceId: string): Promise<EditOutcome> {
+  return invokeCommand<EditOutcome>("redo_edit", { sourceId });
 }
 
 /** Toma una muestra de color de la imagen original en coordenadas 0..1. */
