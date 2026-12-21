@@ -20,8 +20,19 @@ import {
 import { toast } from "sonner";
 
 import {
-  canDeleteColorInSelection,
-  findPaletteColor,
+  canDeleteColorsInSelection,
+  canMergeColorsInSelection,
+  clearColorWorkspaceSelection,
+  colorsEqual,
+  createColorWorkspaceState,
+  pruneColorWorkspaceForPalette,
+  resolveSelectedPaletteColors,
+  selectColorInWorkspace,
+  setColorWorkspaceLasso,
+  setColorWorkspaceMode,
+  swapColorWorkspaceMerge,
+  type ColorOperationMode,
+  type ColorWorkspaceState,
 } from "../../domain/colorSelection";
 import { isDefaultSettings, isDetailNeutral } from "../../domain/imageSettings";
 import { sampleImageColor } from "../../services/imageService";
@@ -119,6 +130,9 @@ export default function ProcessingStepPage() {
   const applyColorDeletionInSelection = useProjectStore(
     (state) => state.applyColorDeletionInSelection,
   );
+  const applyColorMergeInSelection = useProjectStore(
+    (state) => state.applyColorMergeInSelection,
+  );
   const undoEdit = useProjectStore((state) => state.undoEdit);
   const redoEdit = useProjectStore((state) => state.redoEdit);
 
@@ -129,12 +143,11 @@ export default function ProcessingStepPage() {
   const [activeTool, setActiveTool] = useState<CanvasTool>("pan");
   const [brushSize, setBrushSize] = useState(DEFAULT_BRUSH_SIZE);
   const [canvasResetKey, setCanvasResetKey] = useState(0);
-  const [lassoSelection, setLassoSelection] = useState<NormalizedPoint[] | null>(
-    null,
+  const [colorWorkspace, setColorWorkspace] = useState<ColorWorkspaceState>(
+    createColorWorkspaceState,
   );
-  const [selectedPaletteColor, setSelectedPaletteColor] =
-    useState<RgbaColor | null>(null);
-  const [isDeletingColor, setIsDeletingColor] = useState(false);
+  const [isColorOperating, setIsColorOperating] = useState(false);
+  const lassoSelection = colorWorkspace.lassoSelection;
 
   usePreviewRunner(source?.sourceId ?? null, settings);
 
@@ -145,7 +158,7 @@ export default function ProcessingStepPage() {
         setIsSampling(false);
         setViewMode("result");
       } else if (activeTool === "lasso" && lassoSelection) {
-        setLassoSelection(null);
+        setColorWorkspace((state) => setColorWorkspaceLasso(state, null));
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -153,18 +166,16 @@ export default function ProcessingStepPage() {
   }, [isSampling, activeTool, lassoSelection]);
 
   useEffect(() => {
-    setLassoSelection(null);
-    setSelectedPaletteColor(null);
-    setIsDeletingColor(false);
+    setColorWorkspace(createColorWorkspaceState());
+    setIsColorOperating(false);
   }, [source?.sourceId]);
 
   useEffect(() => {
-    if (!selectedPaletteColor) return;
     const currentPalette = preview?.palette ?? [];
-    if (!findPaletteColor(currentPalette, selectedPaletteColor)) {
-      setSelectedPaletteColor(null);
-    }
-  }, [preview?.palette, selectedPaletteColor]);
+    setColorWorkspace((state) =>
+      pruneColorWorkspaceForPalette(state, currentPalette),
+    );
+  }, [preview?.palette]);
 
   if (!source) {
     return <Navigate to="/nuevo-proyecto/imagen" replace />;
@@ -178,13 +189,28 @@ export default function ProcessingStepPage() {
     ? preview.previewWidth / preview.previewHeight
     : source.width / source.height;
   const palette = preview?.palette ?? [];
-  const activePaletteColor = findPaletteColor(palette, selectedPaletteColor);
-  const canDeleteColor = canDeleteColorInSelection({
+  const selectedPaletteColors = resolveSelectedPaletteColors(
+    colorWorkspace.selectedColors,
+    palette,
+  );
+  const hasValidLasso = isValidLassoPolygon(lassoSelection);
+  const colorOperationBusy = isProcessing || isColorOperating;
+  const canDeleteColors = canDeleteColorsInSelection({
     colorReductionEnabled: settings.colorReduction.enabled,
     hasPalette: palette.length > 0,
-    hasLassoSelection: isValidLassoPolygon(lassoSelection),
-    hasSelectedColor: activePaletteColor !== null,
-    isProcessing: isProcessing || isDeletingColor,
+    hasLassoSelection: hasValidLasso,
+    selectedColorCount: selectedPaletteColors.length,
+    isProcessing: colorOperationBusy,
+  });
+  const canMergeColors = canMergeColorsInSelection({
+    colorReductionEnabled: settings.colorReduction.enabled,
+    hasPalette: palette.length > 0,
+    hasLassoSelection: hasValidLasso,
+    hasSourceColor: selectedPaletteColors.length >= 1,
+    hasTargetColor:
+      selectedPaletteColors.length === 2 &&
+      !colorsEqual(selectedPaletteColors[0], selectedPaletteColors[1]),
+    isProcessing: colorOperationBusy,
   });
 
   function handleTabKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
@@ -260,46 +286,110 @@ export default function ProcessingStepPage() {
   }
 
   function handleLassoComplete(points: NormalizedPoint[]) {
-    setLassoSelection(points);
+    setColorWorkspace((state) => setColorWorkspaceLasso(state, points));
   }
 
   function handleClearLasso() {
-    setLassoSelection(null);
+    setColorWorkspace((state) => setColorWorkspaceLasso(state, null));
   }
 
-  function handleSelectPaletteColor(color: RgbaColor | null) {
-    setSelectedPaletteColor(
-      color ? { r: color.r, g: color.g, b: color.b, a: color.a } : null,
-    );
+  function handleColorModeChange(mode: ColorOperationMode) {
+    setColorWorkspace((state) => setColorWorkspaceMode(state, mode));
   }
 
-  async function handleDeleteColorInSelection() {
-    if (!isValidLassoPolygon(lassoSelection) || !activePaletteColor) return;
-    const color: RgbaColor = {
-      r: activePaletteColor.r,
-      g: activePaletteColor.g,
-      b: activePaletteColor.b,
-      a: activePaletteColor.a,
-    };
-    setIsDeletingColor(true);
+  function handleSelectPaletteColor(color: RgbaColor) {
+    setColorWorkspace((state) => selectColorInWorkspace(state, color));
+  }
+
+  function handleClearSelectedColors() {
+    setColorWorkspace(clearColorWorkspaceSelection);
+  }
+
+  function handleSwapMergeColors() {
+    setColorWorkspace(swapColorWorkspaceMerge);
+  }
+
+  async function handleDeleteColorsInSelection() {
+    if (
+      !isValidLassoPolygon(lassoSelection) ||
+      selectedPaletteColors.length === 0
+    ) {
+      return;
+    }
+    const colors: RgbaColor[] = selectedPaletteColors.map((color) => ({
+      r: color.r,
+      g: color.g,
+      b: color.b,
+      a: color.a,
+    }));
+    setIsColorOperating(true);
     try {
-      const outcome = await applyColorDeletionInSelection(lassoSelection, color);
+      const outcome = await applyColorDeletionInSelection(lassoSelection, colors);
       if (!outcome) {
-        toast.error("No se pudo eliminar el color en la selección.");
+        toast.error("No se pudieron eliminar los colores en la selección.");
         return;
       }
       if (outcome.changedPixels === 0) {
         toast.info(
-          "No se encontraron píxeles de ese color dentro del área seleccionada.",
+          "No se encontraron píxeles de esos colores dentro del área seleccionada.",
+        );
+        return;
+      }
+      const pixelLabel = outcome.changedPixels === 1 ? "píxel" : "píxeles";
+      const colorSummary =
+        colors.length === 1 ? rgbToHex(colors[0]) : `${colors.length} colores`;
+      toast.success(
+        `Se eliminaron ${outcome.changedPixels} ${pixelLabel} de ${colorSummary} dentro de la selección.`,
+      );
+    } finally {
+      setIsColorOperating(false);
+    }
+  }
+
+  async function handleMergeColorsInSelection() {
+    if (
+      !isValidLassoPolygon(lassoSelection) ||
+      selectedPaletteColors.length < 2
+    ) {
+      return;
+    }
+    const [origin, target] = selectedPaletteColors;
+    if (!origin || !target || colorsEqual(origin, target)) return;
+    const source: RgbaColor = {
+      r: origin.r,
+      g: origin.g,
+      b: origin.b,
+      a: origin.a,
+    };
+    const destination: RgbaColor = {
+      r: target.r,
+      g: target.g,
+      b: target.b,
+      a: target.a,
+    };
+    setIsColorOperating(true);
+    try {
+      const outcome = await applyColorMergeInSelection(
+        lassoSelection,
+        source,
+        destination,
+      );
+      if (!outcome) {
+        toast.error("No se pudo unir los colores en la selección.");
+        return;
+      }
+      if (outcome.changedPixels === 0) {
+        toast.info(
+          "No se encontraron píxeles del color de origen dentro del área seleccionada.",
         );
         return;
       }
       const pixelLabel = outcome.changedPixels === 1 ? "píxel" : "píxeles";
       toast.success(
-        `Se eliminaron ${outcome.changedPixels} ${pixelLabel} de ${rgbToHex(color)} dentro de la selección.`,
+        `Se convirtieron ${outcome.changedPixels} ${pixelLabel} de ${rgbToHex(source)} en ${rgbToHex(destination)} dentro de la selección.`,
       );
     } finally {
-      setIsDeletingColor(false);
+      setIsColorOperating(false);
     }
   }
 
@@ -375,15 +465,13 @@ export default function ProcessingStepPage() {
                 ))}
               </div>
               <div className="prep-toolbar__meta" role="status" aria-live="polite">
-                {isProcessing
-                  ? "Procesando…"
-                  : preview
-                    ? `${preview.previewWidth} × ${preview.previewHeight} px · ${
-                        preview.hasTransparency
-                          ? "Con transparencia"
-                          : "Sin transparencia"
-                      }`
-                    : "Preparando vista previa…"}
+                {preview
+                  ? `${preview.previewWidth} × ${preview.previewHeight} px · ${
+                      preview.hasTransparency
+                        ? "Con transparencia"
+                        : "Sin transparencia"
+                    }`
+                  : ""}
               </div>
             </div>
 
@@ -507,6 +595,7 @@ export default function ProcessingStepPage() {
               brushSize={brushSize}
               preservePaletteColors={settings.colorReduction.enabled}
               resetSignal={canvasResetKey}
+              isProcessing={isProcessing}
               onRegionSelect={(point) => void handleRegionSelect(point)}
               onStrokeCommit={(tool, points) =>
                 void handleStrokeCommit(tool, points)
@@ -570,13 +659,19 @@ export default function ProcessingStepPage() {
                 colorReduction={settings.colorReduction}
                 palette={palette}
                 colorCount={preview?.colorCount ?? 0}
-                isProcessing={isProcessing || isDeletingColor}
-                selectedColor={activePaletteColor}
-                hasLassoSelection={isValidLassoPolygon(lassoSelection)}
-                canDeleteInSelection={canDeleteColor}
+                isProcessing={colorOperationBusy}
+                mode={colorWorkspace.mode}
+                selectedColors={selectedPaletteColors}
+                hasLassoSelection={hasValidLasso}
+                canDeleteInSelection={canDeleteColors}
+                canMergeInSelection={canMergeColors}
                 onPatch={setColorReduction}
+                onModeChange={handleColorModeChange}
                 onSelectColor={handleSelectPaletteColor}
-                onDeleteColorInSelection={() => void handleDeleteColorInSelection()}
+                onClearSelection={handleClearSelectedColors}
+                onSwapMergeColors={handleSwapMergeColors}
+                onDeleteColorsInSelection={() => void handleDeleteColorsInSelection()}
+                onMergeColorsInSelection={() => void handleMergeColorsInSelection()}
                 onReset={() => resetSection("color")}
               />
             )}
@@ -602,9 +697,9 @@ export default function ProcessingStepPage() {
           <p className="prep-panel__note">
             Las eliminaciones, la goma y la restauración viven en una máscara
             editable; cambiar color, tono o detalle no las destruye. Las
-            eliminaciones de color por lazo se aplican sobre el resultado
-            cuantizado y se conservan en el mismo historial. La imagen original
-            permanece intacta.
+            eliminaciones y uniones de color por lazo se aplican sobre el
+            resultado cuantizado y se conservan en el mismo historial. La imagen
+            original permanece intacta.
           </p>
         </section>
       </div>

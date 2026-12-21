@@ -30,3 +30,12 @@
 - Nueva herramienta Lazo en el visor: captura libre en frontend, polígono normalizado reutilizando `viewport.ts`, overlay SVG discreto, limpiar/sustituir selección, conservación tras eliminar color y sin invocar Rust por movimiento.
 - Pruebas Rust de polígonos, límites, transparencia, colores parecidos, sin coincidencias, reaplicación, caché, historial cronológico y roundtrip PNG→preview; pruebas frontend de identidad de color, lógica del lazo, ColorPanel, visor y store.
 - Documentación actualizada (`README.md`, `DATA/DATA.md`, `PRODUCT.md`, `DESIGN.md`, brief y memoria).
+
+## 2026-12-21 — Operaciones avanzadas de color e indicador de procesamiento
+
+- `ColorDeletionOperation` pasa a varios RGBA exactos y se añade `ColorMergeOperation` (origen → destino exacto) con `ColorOperation` cronológico; `apply_color_operations` y `count_new_color_operation` simulan las operaciones activas sobre la base sin clonarla y exigen origen/destino exactos en la paleta base para unir.
+- `EditHistory` mantiene eliminación múltiple y unión como pasos atómicos (`HistoryStep::Color`); `ImageStore` expone `delete_colors_in_selection` y `merge_colors_in_selection`; se retira `delete_color_in_selection`.
+- Panel Color con selector Eliminar colores / Unir colores, selección múltiple por clic con contador y limpieza, roles Origen/Destino con intercambio y acciones «Eliminar colores en selección» / «Unir colores en selección»; estado temporal `ColorWorkspaceState` en `colorSelection.ts` conservando el lazo.
+- Indicador indeterminado «Procesando imagen…» con `LoaderCircle` debajo del canvas, espacio reservado (`min-height: 24px`) y `prefers-reduced-motion`; se elimina el texto «Procesando…» duplicado de la barra superior.
+- Pruebas Rust y frontend ampliadas para eliminación múltiple, unión dirigida/inversa, paleta y recuentos, cronología con goma/restauración, reprocesado, selección/roles, acciones e indicador; módulos de prueba Rust grandes separados a `*_tests.rs`.
+- Documentación actualizada (`README.md`, `DATA/DATA.md`, `PRODUCT.md`, `DESIGN.md`, brief de superficie y memoria).

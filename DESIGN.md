@@ -177,13 +177,15 @@ La profundidad se resuelve con bordes de 1 px y capas tonales; las sombras son e
 
 **Navigation** — sidebar `shell` con marca, dos enlaces (`Inicio`, `Nuevo proyecto`) y estado del motor local; enlaces con icono, altura 36 px y estado activo por superficie hundida y peso 600.
 
-**Tabs de procesamiento** — pestañas `Fondo / Color / Tono / Detalle` sobre superficie hundida; la activa se conecta al cuerpo blanco del panel. Navegación con flechas y `aria-controls`/`aria-labelledby`. El panel Fondo separa las modalidades «Fondo exterior» y «Selección de regiones» en grupos con divisor de 1 px.
+**Tabs de procesamiento** — pestañas `Fondo / Color / Tono / Detalle` sobre superficie hundida; la activa se conecta al cuerpo blanco del panel. Navegación con flechas y `aria-controls`/`aria-labelledby`. El panel Fondo separa las modalidades «Fondo exterior» y «Selección de regiones» en grupos con divisor de 1 px. El panel Color mantiene la paleta existente y agrupa debajo las operaciones de eliminación múltiple y unión mediante un selector de modo.
 
-**Barra de herramientas del visor** — dos filas dentro de la tarjeta de previsualización: modo de vista (`Comparar / Resultado / Original`) y estado de proceso; debajo, herramientas en grupo segmentado (`Mover / Región / Lazo / Goma / Restaurar`), tamaño del pincel contextual en píxeles originales, acción contextual `Limpiar lazo` y botones icono de deshacer/rehacer con estados deshabilitados legibles. Los iconos Lucide de 14–15 px acompañan siempre a una etiqueta o `aria-label`.
+**Barra de herramientas del visor** — dos filas dentro de la tarjeta de previsualización: modo de vista (`Comparar / Resultado / Original`) y metadatos de la vista previa (dimensiones y transparencia cuando existe); debajo, herramientas en grupo segmentado (`Mover / Región / Lazo / Goma / Restaurar`), tamaño del pincel contextual en píxeles originales, acción contextual `Limpiar lazo` y botones icono de deshacer/rehacer con estados deshabilitados legibles. Los iconos Lucide de 14–15 px acompañan siempre a una etiqueta o `aria-label`.
 
 **Visor de comparación** — escenario con tablero de transparencia y escena posicionada por el visor (zoom/pan). El resultado se dibuja en un canvas a resolución de vista previa y la original se superpone con `clip-path` en modo comparación; etiquetas `Original` y `Resultado`, asa circular sobre el divisor y rango accesible. Incluye controles de zoom superpuestos (`Alejar`, porcentaje, `Acercar`, `Ajustar`), pista contextual de la herramienta activa, círculo de pincel escalado al zoom para Goma/Restaurar y superposición SVG del lazo (relleno azul translúcido discreto y trazo azul; discontinuo mientras se dibuja). El tablero de transparencia es el único fondo del escenario.
 
-**Paleta y eliminación selectiva** — cada muestra es un botón de 24 px con `aria-pressed`, anillo azul de selección y recuento de píxeles en 12 px debajo. Bajo la paleta, el bloque «Eliminar color en el lazo» muestra la referencia del color seleccionado (muestra + hex + recuento), la acción explícita «Eliminar color en selección» y una pista que explica por qué está deshabilitada o qué hará. No se elimina nada al hacer clic en una muestra.
+**Indicador de procesamiento** — línea de estado inmediatamente debajo del canvas y dentro de `.preview-compare-wrap`: icono Lucide `LoaderCircle` de 15 px con rotación lineal discreta (0.9 s) y texto «Procesando imagen…» en 13 px/500 `--ink-2`. El contenedor `.preview-processing` reserva siempre `min-height: 24px` para no desplazar el comparador al aparecer o desaparecer, usa `role="status"`/`aria-live="polite"`, no muestra porcentajes y detiene la rotación con `prefers-reduced-motion: reduce`. Se controla con el estado real `isProcessing` del store; la barra superior no duplica el mensaje.
+
+**Paleta y operaciones de color** — cada muestra es un botón de 24 px con `aria-pressed`, anillo azul de selección y recuento de píxeles en 12 px debajo. El bloque «Operación en el lazo» incluye un selector segmentado compacto `Eliminar colores / Unir colores` que muestra solo los controles del modo activo. En eliminación: contador «N colores seleccionados», botón fantasma `Limpiar selección` y acción explícita «Eliminar colores en selección». En unión: filas `Origen` y `Destino` con muestra + hex + recuento (o pistas para elegir el primer/segundo color), etiqueta «Origen»/«Destino» bajo las muestras seleccionadas, botón `Intercambiar` con icono `ArrowLeftRight`, `Limpiar selección` y acción explícita «Unir colores en selección». Una pista contextual explica el paso siguiente o por qué la acción está deshabilitada. Ningún clic sobre una muestra ejecuta la operación por sí solo.
 
 **Vista de bastidor** — SVG proporcional que dibuja el área útil documentada y coloca la imagen centrada; si el diseño excede el área, el marco pasa a discontinuo en `--danger` y se añade aviso textual.
 
@@ -195,8 +197,9 @@ La profundidad se resuelve con bordes de 1 px y capas tonales; las sombras son e
 - **Do** reutilizar los tokens y clases de `src/styles/base.css`, `app-shell.css` y `content-gutters.css` antes de crear estilos nuevos.
 - **Do** mantener el azul (`#2563eb`) solo para acción primaria, selección actual, foco y comparador.
 - **Do** mostrar valores numéricos en milímetros y su equivalencia en centímetros cuando se habla de bastidor o diseño.
-- **Do** acompañar cada estado (error, aviso, éxito, transparencia) con texto o forma además del color.
+- **Do** acompañar cada estado (error, aviso, éxito, transparencia, selección, rol origen/destino) con texto o forma además del color.
 - **Do** mantener textos auxiliares en 12 px o más y contraste AA sobre `--paper` / `--surface`.
+- **Do** ofrecer `prefers-reduced-motion` para animaciones funcionales como el indicador de procesamiento.
 
 ### Don't:
 - **Don't** usar gradientes decorativos, glassmorphism, sombras amplias, tarjetas anidadas ni cifras decorativas.

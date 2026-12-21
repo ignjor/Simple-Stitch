@@ -95,19 +95,45 @@ export function applyEditStroke(
 }
 
 /**
- * Elimina un color exacto de la paleta cuantizada únicamente dentro del
- * polígono del lazo. El polígono y el color viajan una sola vez por acción.
+ * Elimina uno o varios colores exactos de la paleta cuantizada únicamente
+ * dentro del polígono del lazo. El polígono y todos los colores viajan una
+ * sola vez en una única operación atómica de historial.
  */
-export function deleteColorInSelection(
+export function deleteColorsInSelection(
   sourceId: string,
   polygon: NormalizedPoint[],
-  color: RgbaColor,
+  colors: RgbaColor[],
   settings: ImageProcessingSettings,
 ): Promise<EditOutcome> {
-  return invokeCommand<EditOutcome>("delete_color_in_selection", {
+  return invokeCommand<EditOutcome>("delete_colors_in_selection", {
     sourceId,
     polygon,
-    color: { r: color.r, g: color.g, b: color.b, a: color.a },
+    colors: colors.map((color) => ({
+      r: color.r,
+      g: color.g,
+      b: color.b,
+      a: color.a,
+    })),
+    settings,
+  });
+}
+
+/**
+ * Une dos colores exactos dentro del polígono del lazo: los píxeles del color
+ * de origen pasan al RGBA exacto del destino en una única operación.
+ */
+export function mergeColorsInSelection(
+  sourceId: string,
+  polygon: NormalizedPoint[],
+  source: RgbaColor,
+  target: RgbaColor,
+  settings: ImageProcessingSettings,
+): Promise<EditOutcome> {
+  return invokeCommand<EditOutcome>("merge_colors_in_selection", {
+    sourceId,
+    polygon,
+    source: { r: source.r, g: source.g, b: source.b, a: source.a },
+    target: { r: target.r, g: target.g, b: target.b, a: target.a },
     settings,
   });
 }

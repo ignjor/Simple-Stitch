@@ -18,6 +18,7 @@ function renderCompare(
     isSampling?: boolean;
     preservePaletteColors?: boolean;
     lassoSelection?: { x: number; y: number }[] | null;
+    isProcessing?: boolean;
   } = {},
 ) {
   return renderToStaticMarkup(
@@ -35,6 +36,7 @@ function renderCompare(
       isSampling={options.isSampling ?? false}
       preservePaletteColors={options.preservePaletteColors ?? false}
       resetSignal={0}
+      isProcessing={options.isProcessing ?? false}
       lassoSelection={options.lassoSelection ?? null}
       onLassoComplete={() => undefined}
       onSample={() => undefined}
@@ -132,5 +134,25 @@ describe("comparador y visor de procesamiento", () => {
     expect(html).toContain("preview-compare__handle");
     expect(html).toContain('aria-label="Zoom del visor"');
     expect(html).toContain("preview-lasso__shape");
+  });
+
+  it("muestra el indicador de procesamiento debajo del canvas solo mientras procesa", () => {
+    const idle = renderCompare("result", 40, { isProcessing: false });
+    expect(idle).toContain('class="preview-processing"');
+    expect(idle).not.toContain("Procesando imagen…");
+    expect(idle).not.toContain("preview-processing__icon");
+
+    const busy = renderCompare("compare", 40, { isProcessing: true });
+    expect(busy).toContain('class="preview-processing"');
+    expect(busy).toContain("Procesando imagen…");
+    expect(busy).toContain("preview-processing__icon");
+    expect(busy).toContain("lucide-loader-circle");
+    // El indicador queda entre el canvas y el control del comparador.
+    const stageIndex = busy.indexOf("preview-compare-wrap");
+    const indicatorIndex = busy.indexOf("preview-processing");
+    const controlIndex = busy.indexOf("compare-range");
+    expect(stageIndex).toBeGreaterThan(-1);
+    expect(indicatorIndex).toBeGreaterThan(stageIndex);
+    expect(controlIndex).toBeGreaterThan(indicatorIndex);
   });
 });

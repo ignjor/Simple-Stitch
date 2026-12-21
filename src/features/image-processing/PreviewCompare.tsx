@@ -5,7 +5,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { ZoomIn, ZoomOut } from "lucide-react";
+import { LoaderCircle, ZoomIn, ZoomOut } from "lucide-react";
 
 import type { EditStrokeTool } from "../../types/image";
 import type { NormalizedPoint } from "../../utils/geometry";
@@ -58,6 +58,8 @@ interface PreviewCompareProps {
   preservePaletteColors?: boolean;
   /** Cambia cuando una edición falla para descartar el trazo provisional. */
   resetSignal?: number;
+  /** Verdadero mientras la solicitud vigente actualiza el resultado y su preview. */
+  isProcessing?: boolean;
 }
 
 interface PointerSnapshot {
@@ -126,6 +128,7 @@ export default function PreviewCompare({
   onLassoComplete,
   preservePaletteColors = false,
   resetSignal = 0,
+  isProcessing = false,
 }: PreviewCompareProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const resultCanvasRef = useRef<HTMLCanvasElement>(null);
@@ -879,6 +882,19 @@ export default function PreviewCompare({
             Ajustar
           </button>
         </div>
+      </div>
+
+      <div className="preview-processing" role="status" aria-live="polite">
+        {isProcessing && (
+          <>
+            <LoaderCircle
+              size={15}
+              className="preview-processing__icon"
+              aria-hidden="true"
+            />
+            <span>Procesando imagen…</span>
+          </>
+        )}
       </div>
 
       {viewMode === "compare" && (

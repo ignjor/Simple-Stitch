@@ -107,6 +107,11 @@
     box-shadow: 0 1px 2px rgba(24, 24, 27, 0.08);
 }
 
+.segmented--compact .segmented__button {
+    height: 26px;
+    padding: 0 9px;
+}
+
 .prep-toolbar__meta {
     margin-left: auto;
     color: var(--ink-4);
@@ -365,6 +370,39 @@
     margin: 0 auto;
 }
 
+.preview-processing {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 24px;
+    color: var(--ink-2);
+    font-size: var(--fs-body);
+    font-weight: 500;
+    line-height: 24px;
+}
+
+.preview-processing__icon {
+    color: var(--ink-3);
+    animation: preview-processing-spin 0.9s linear infinite;
+}
+
+@keyframes preview-processing-spin {
+    from {
+        transform: rotate(0deg);
+    }
+
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .preview-processing__icon {
+        animation: none;
+    }
+}
+
 .prep-panel {
     display: flex;
     flex-direction: column;
@@ -596,12 +634,66 @@
     line-height: 1.2;
 }
 
-.palette-delete {
+.palette-item__role {
+    color: var(--ink-2);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    line-height: 1.2;
+}
+
+.palette-operation {
     display: flex;
     flex-direction: column;
     gap: var(--sp-2);
     padding-top: var(--sp-3);
     border-top: 1px solid var(--line);
+}
+
+.palette-operation__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+}
+
+.palette-selection {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    flex-wrap: wrap;
+}
+
+.palette-selection__count {
+    color: var(--ink-2);
+    font-size: var(--fs-sm);
+    font-weight: 500;
+}
+
+.merge-roles {
+    display: flex;
+    flex-direction: column;
+    gap: var(--sp-2);
+}
+
+.merge-role {
+    display: grid;
+    grid-template-columns: 58px minmax(0, 1fr);
+    align-items: center;
+    gap: var(--sp-2);
+    min-height: 24px;
+}
+
+.merge-role__label {
+    color: var(--ink-2);
+    font-size: var(--fs-sm);
+    font-weight: 600;
+}
+
+.merge-role__hint {
+    color: var(--ink-4);
+    font-size: var(--fs-sm);
 }
 
 @media (max-width: 1080px) {

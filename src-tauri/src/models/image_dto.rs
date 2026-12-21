@@ -85,7 +85,7 @@ pub struct NormalizedPointDto {
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditResultDto {
-    /// Píxeles afectados por esta operación (máscara o eliminación de color).
+    /// Píxeles afectados por esta operación (máscara, eliminación o unión de color).
     pub changed_pixels: u32,
     pub can_undo: bool,
     pub can_redo: bool,

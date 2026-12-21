@@ -9,7 +9,8 @@ const {
   releaseImageMock,
   selectRegionMock,
   applyEditStrokeMock,
-  deleteColorInSelectionMock,
+  deleteColorsInSelectionMock,
+  mergeColorsInSelectionMock,
   undoEditMock,
   redoEditMock,
 } = vi.hoisted(() => ({
@@ -17,7 +18,8 @@ const {
   releaseImageMock: vi.fn(),
   selectRegionMock: vi.fn(),
   applyEditStrokeMock: vi.fn(),
-  deleteColorInSelectionMock: vi.fn(),
+  deleteColorsInSelectionMock: vi.fn(),
+  mergeColorsInSelectionMock: vi.fn(),
   undoEditMock: vi.fn(),
   redoEditMock: vi.fn(),
 }));
@@ -29,7 +31,8 @@ vi.mock("../services/imageService", () => ({
   sampleImageColor: vi.fn(),
   selectRegion: selectRegionMock,
   applyEditStroke: applyEditStrokeMock,
-  deleteColorInSelection: deleteColorInSelectionMock,
+  deleteColorsInSelection: deleteColorsInSelectionMock,
+  mergeColorsInSelection: mergeColorsInSelectionMock,
   undoEdit: undoEditMock,
   redoEdit: redoEditMock,
 }));
@@ -277,9 +280,17 @@ describe("estado del proyecto", () => {
     expect(processImageMock).not.toHaveBeenCalled();
   });
 
-  it("elimina un color en el lazo enviando polígono y color exacto una sola vez", async () => {
-    processImageMock.mockResolvedValue(processResult(1, 1));
-    deleteColorInSelectionMock.mockResolvedValue({
+  it("elimina varios colores en el lazo en una sola llamada atómica y relanza una preview", async () => {
+    processImageMock.mockResolvedValue(
+      processResult(1, 1, {
+        palette: [
+          { r: 200, g: 40, b: 40, a: 255, pixelCount: 4 },
+          { r: 150, g: 150, b: 150, a: 255, pixelCount: 2 },
+        ],
+        colorCount: 2,
+      }),
+    );
+    deleteColorsInSelectionMock.mockResolvedValue({
       changedPixels: 18,
       canUndo: true,
       canRedo: false,
@@ -291,66 +302,202 @@ describe("estado del proyecto", () => {
       { x: 0.9, y: 0.1 },
       { x: 0.9, y: 0.5 },
     ];
-    const color = { r: 150, g: 150, b: 150, a: 255 };
+    const colors = [
+      { r: 150, g: 150, b: 150, a: 255 },
+      { r: 20, g: 20, b: 20, a: 255 },
+    ];
 
     const outcome = await useProjectStore
       .getState()
-      .applyColorDeletionInSelection(polygon, color);
+      .applyColorDeletionInSelection(polygon, colors);
 
-    expect(deleteColorInSelectionMock).toHaveBeenCalledTimes(1);
-    expect(deleteColorInSelectionMock).toHaveBeenCalledWith(
+    expect(deleteColorsInSelectionMock).toHaveBeenCalledTimes(1);
+    expect(deleteColorsInSelectionMock).toHaveBeenCalledWith(
       "img-1",
       polygon,
-      color,
+      colors,
       settings,
     );
     expect(outcome).toEqual({ changedPixels: 18, canUndo: true, canRedo: false });
     expect(useProjectStore.getState().canUndo).toBe(true);
     expect(processImageMock).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(useProjectStore.getState().preview?.palette).toEqual([
+      { r: 200, g: 40, b: 40, a: 255, pixelCount: 4 },
+      { r: 150, g: 150, b: 150, a: 255, pixelCount: 2 },
+    ]);
+    expect(useProjectStore.getState().preview?.colorCount).toBe(2);
+  });
+
+  it("une dos colores en el lazo enviando origen, destino y ajustes una sola vez", async () => {
+    processImageMock.mockResolvedValue(
+      processResult(1, 1, {
+        palette: [{ r: 16, g: 128, b: 89, a: 255, pixelCount: 30 }],
+        colorCount: 1,
+      }),
+    );
+    mergeColorsInSelectionMock.mockResolvedValue({
+      changedPixels: 24,
+      canUndo: true,
+      canRedo: false,
+    });
+    useProjectStore.getState().applyImportedImage(source);
+    const settings = useProjectStore.getState().settings;
+    const polygon = [
+      { x: 0.1, y: 0.1 },
+      { x: 0.9, y: 0.1 },
+      { x: 0.9, y: 0.5 },
+    ];
+    const origin = { r: 8, g: 4, b: 96, a: 255 };
+    const target = { r: 16, g: 128, b: 89, a: 255 };
+
+    const outcome = await useProjectStore
+      .getState()
+      .applyColorMergeInSelection(polygon, origin, target);
+
+    expect(mergeColorsInSelectionMock).toHaveBeenCalledTimes(1);
+    expect(mergeColorsInSelectionMock).toHaveBeenCalledWith(
+      "img-1",
+      polygon,
+      origin,
+      target,
+      settings,
+    );
+    expect(deleteColorsInSelectionMock).not.toHaveBeenCalled();
+    expect(outcome).toEqual({ changedPixels: 24, canUndo: true, canRedo: false });
+    expect(useProjectStore.getState().canUndo).toBe(true);
+    expect(processImageMock).toHaveBeenCalledTimes(1);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(useProjectStore.getState().preview?.palette).toEqual([
+      { r: 16, g: 128, b: 89, a: 255, pixelCount: 30 },
+    ]);
   });
 
   it("no solicita nueva vista previa cuando no hay píxeles coincidentes", async () => {
-    deleteColorInSelectionMock.mockResolvedValue({
+    deleteColorsInSelectionMock.mockResolvedValue({
+      changedPixels: 0,
+      canUndo: false,
+      canRedo: false,
+    });
+    mergeColorsInSelectionMock.mockResolvedValue({
       changedPixels: 0,
       canUndo: false,
       canRedo: false,
     });
     useProjectStore.getState().applyImportedImage(source);
+    const polygon = [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 1, y: 1 },
+    ];
 
-    const outcome = await useProjectStore.getState().applyColorDeletionInSelection(
-      [
-        { x: 0, y: 0 },
-        { x: 1, y: 0 },
-        { x: 1, y: 1 },
-      ],
-      { r: 1, g: 2, b: 3, a: 255 },
-    );
+    const deletion = await useProjectStore
+      .getState()
+      .applyColorDeletionInSelection(polygon, [{ r: 1, g: 2, b: 3, a: 255 }]);
+    const merge = await useProjectStore
+      .getState()
+      .applyColorMergeInSelection(
+        polygon,
+        { r: 1, g: 2, b: 3, a: 255 },
+        { r: 4, g: 5, b: 6, a: 255 },
+      );
 
-    expect(outcome?.changedPixels).toBe(0);
+    expect(deletion?.changedPixels).toBe(0);
+    expect(merge?.changedPixels).toBe(0);
     expect(processImageMock).not.toHaveBeenCalled();
     expect(useProjectStore.getState().canUndo).toBe(false);
   });
 
-  it("propaga errores de la eliminación de color sin dejar historial", async () => {
-    deleteColorInSelectionMock.mockRejectedValue(
+  it("propaga errores de las operaciones de color sin dejar historial", async () => {
+    deleteColorsInSelectionMock.mockRejectedValue(
       new Error("La reducción de colores debe estar activa."),
     );
-    useProjectStore.getState().applyImportedImage(source);
-
-    const outcome = await useProjectStore.getState().applyColorDeletionInSelection(
-      [
-        { x: 0, y: 0 },
-        { x: 1, y: 0 },
-        { x: 1, y: 1 },
-      ],
-      { r: 1, g: 2, b: 3, a: 255 },
+    mergeColorsInSelectionMock.mockRejectedValue(
+      new Error("El color de origen y el de destino deben ser distintos."),
     );
+    useProjectStore.getState().applyImportedImage(source);
+    const polygon = [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 1, y: 1 },
+    ];
 
-    expect(outcome).toBeNull();
+    const deletion = await useProjectStore
+      .getState()
+      .applyColorDeletionInSelection(polygon, [{ r: 1, g: 2, b: 3, a: 255 }]);
+    expect(deletion).toBeNull();
     expect(useProjectStore.getState().processingError?.message).toBe(
       "La reducción de colores debe estar activa.",
     );
     expect(useProjectStore.getState().canUndo).toBe(false);
+
+    const merge = await useProjectStore
+      .getState()
+      .applyColorMergeInSelection(
+        polygon,
+        { r: 1, g: 2, b: 3, a: 255 },
+        { r: 1, g: 2, b: 3, a: 255 },
+      );
+    expect(merge).toBeNull();
+    expect(useProjectStore.getState().processingError?.message).toBe(
+      "El color de origen y el de destino deben ser distintos.",
+    );
+    expect(useProjectStore.getState().canUndo).toBe(false);
     expect(processImageMock).not.toHaveBeenCalled();
+  });
+
+  it("mantiene el indicador activo hasta que termina la solicitud vigente", async () => {
+    let resolveFirst!: (value: ProcessResult) => void;
+    let resolveSecond!: (value: ProcessResult) => void;
+    processImageMock
+      .mockImplementationOnce(
+        () => new Promise<ProcessResult>((resolve) => (resolveFirst = resolve)),
+      )
+      .mockImplementationOnce(
+        () => new Promise<ProcessResult>((resolve) => (resolveSecond = resolve)),
+      );
+
+    useProjectStore.getState().applyImportedImage(source);
+    const firstRequest = useProjectStore.getState().runPreview();
+    expect(useProjectStore.getState().isProcessing).toBe(true);
+    const secondRequest = useProjectStore.getState().runPreview();
+    expect(useProjectStore.getState().isProcessing).toBe(true);
+
+    // Una respuesta obsoleta no oculta el indicador de la solicitud reciente.
+    resolveFirst(processResult(1, 1));
+    await firstRequest;
+    expect(useProjectStore.getState().isProcessing).toBe(true);
+    expect(useProjectStore.getState().preview).toBeNull();
+
+    resolveSecond(processResult(2, 2));
+    await secondRequest;
+    expect(useProjectStore.getState().isProcessing).toBe(false);
+    expect(useProjectStore.getState().preview?.revision).toBe(2);
+  });
+
+  it("oculta el indicador cuando la solicitud vigente falla sin afectar a una más reciente", async () => {
+    let rejectFirst!: (error: Error) => void;
+    let resolveSecond!: (value: ProcessResult) => void;
+    processImageMock
+      .mockImplementationOnce(
+        () => new Promise<ProcessResult>((_, reject) => (rejectFirst = reject)),
+      )
+      .mockImplementationOnce(
+        () => new Promise<ProcessResult>((resolve) => (resolveSecond = resolve)),
+      );
+
+    useProjectStore.getState().applyImportedImage(source);
+    const firstRequest = useProjectStore.getState().runPreview();
+    const secondRequest = useProjectStore.getState().runPreview();
+
+    rejectFirst(new Error("Fallo obsoleto"));
+    await firstRequest;
+    expect(useProjectStore.getState().isProcessing).toBe(true);
+    expect(useProjectStore.getState().processingError).toBeNull();
+
+    resolveSecond(processResult(2, 2));
+    await secondRequest;
+    expect(useProjectStore.getState().isProcessing).toBe(false);
+    expect(useProjectStore.getState().processingError).toBeNull();
   });
 });
