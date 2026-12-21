@@ -7,6 +7,7 @@ import type {
   ImageProcessingSettings,
   ImageSourceInfo,
   ProcessResult,
+  RgbaColor,
   SampledColor,
 } from "../types/image";
 import type { NormalizedPoint } from "../utils/geometry";
@@ -90,6 +91,24 @@ export function applyEditStroke(
     tool,
     brushSize,
     points,
+  });
+}
+
+/**
+ * Elimina un color exacto de la paleta cuantizada únicamente dentro del
+ * polígono del lazo. El polígono y el color viajan una sola vez por acción.
+ */
+export function deleteColorInSelection(
+  sourceId: string,
+  polygon: NormalizedPoint[],
+  color: RgbaColor,
+  settings: ImageProcessingSettings,
+): Promise<EditOutcome> {
+  return invokeCommand<EditOutcome>("delete_color_in_selection", {
+    sourceId,
+    polygon,
+    color: { r: color.r, g: color.g, b: color.b, a: color.a },
+    settings,
   });
 }
 

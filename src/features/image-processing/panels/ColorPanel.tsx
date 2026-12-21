@@ -1,8 +1,13 @@
 import { RotateCcw } from "lucide-react";
 
 import SliderField from "../../../components/SliderField";
+import { colorsEqual } from "../../../domain/colorSelection";
 import { isColorReductionNeutral, SETTING_LIMITS } from "../../../domain/imageSettings";
-import type { ColorReductionSettings, PaletteColor } from "../../../types/image";
+import type {
+  ColorReductionSettings,
+  PaletteColor,
+  RgbaColor,
+} from "../../../types/image";
 import { rgbToHex } from "../../../utils/format";
 
 interface ColorPanelProps {
@@ -10,8 +15,17 @@ interface ColorPanelProps {
   palette: PaletteColor[];
   colorCount: number;
   isProcessing: boolean;
+  selectedColor: PaletteColor | null;
+  hasLassoSelection: boolean;
+  canDeleteInSelection: boolean;
   onPatch: (patch: Partial<ColorReductionSettings>) => void;
+  onSelectColor: (color: RgbaColor | null) => void;
+  onDeleteColorInSelection: () => void;
   onReset: () => void;
+}
+
+function pixelCountLabel(count: number): string {
+  return `${count} ${count === 1 ? "píxel" : "píxeles"}`;
 }
 
 export default function ColorPanel({
@@ -19,10 +33,35 @@ export default function ColorPanel({
   palette,
   colorCount,
   isProcessing,
+  selectedColor,
+  hasLassoSelection,
+  canDeleteInSelection,
   onPatch,
+  onSelectColor,
+  onDeleteColorInSelection,
   onReset,
 }: ColorPanelProps) {
   const enabled = colorReduction.enabled;
+  const selectedHex = selectedColor ? rgbToHex(selectedColor) : null;
+
+  let deletionHint: string;
+  if (!enabled) {
+    deletionHint = "Activa la reducción de colores para obtener una paleta.";
+  } else if (palette.length === 0) {
+    deletionHint = isProcessing
+      ? "Calculando paleta…"
+      : "Sin paleta disponible todavía.";
+  } else if (!hasLassoSelection) {
+    deletionHint =
+      "Dibuja un lazo con la herramienta Lazo para delimitar la zona.";
+  } else if (!selectedColor) {
+    deletionHint = "Selecciona un color de la paleta.";
+  } else if (isProcessing) {
+    deletionHint = "Procesando…";
+  } else {
+    deletionHint =
+      "Solo se eliminarán los píxeles de ese color dentro del área seleccionada; el resto del diseño no cambia.";
+  }
 
   return (
     <div className="panel-section">
@@ -100,23 +139,70 @@ export default function ColorPanel({
             <p className="palette-block__count">
               {colorCount} {colorCount === 1 ? "color" : "colores"}
             </p>
-            <ul className="palette-swatches" aria-label={`Paleta de ${colorCount} colores`}>
+            <ul
+              className="palette-swatches"
+              aria-label={`Paleta de ${colorCount} colores`}
+            >
               {palette.map((color, index) => {
                 const hex = rgbToHex(color);
+                const isSelected = selectedColor
+                  ? colorsEqual(selectedColor, color)
+                  : false;
                 return (
-                  <li
-                    className="palette-swatch"
-                    key={`${hex}-${index}`}
-                    style={{ backgroundColor: hex }}
-                    title={hex}
-                  >
-                    <span className="visually-hidden">{hex}</span>
+                  <li className="palette-item" key={`${hex}-${index}`}>
+                    <button
+                      type="button"
+                      className={`palette-swatch${isSelected ? " is-selected" : ""}`}
+                      style={{ backgroundColor: hex }}
+                      aria-pressed={isSelected}
+                      aria-label={`Color ${hex}, ${pixelCountLabel(color.pixelCount)}`}
+                      title={`${hex} · ${pixelCountLabel(color.pixelCount)}`}
+                      onClick={() =>
+                        onSelectColor(
+                          isSelected
+                            ? null
+                            : { r: color.r, g: color.g, b: color.b, a: color.a },
+                        )
+                      }
+                    >
+                      <span className="visually-hidden">{hex}</span>
+                    </button>
+                    <span className="palette-item__count" aria-hidden="true">
+                      {color.pixelCount}
+                    </span>
                   </li>
                 );
               })}
             </ul>
           </>
         )}
+      </div>
+
+      <div className="palette-delete">
+        <span className="field__label">Eliminar color en el lazo</span>
+        {selectedColor && selectedHex ? (
+          <div className="sample-field">
+            <span
+              className="sample-swatch"
+              style={{ backgroundColor: selectedHex }}
+              aria-hidden="true"
+            />
+            <span className="sample-field__value">
+              {selectedHex} · {pixelCountLabel(selectedColor.pixelCount)}
+            </span>
+          </div>
+        ) : (
+          <p className="field__hint">Ningún color seleccionado.</p>
+        )}
+        <button
+          type="button"
+          className="btn btn--secondary btn--sm"
+          onClick={onDeleteColorInSelection}
+          disabled={!canDeleteInSelection}
+        >
+          Eliminar color en selección
+        </button>
+        <p className="field__hint">{deletionHint}</p>
       </div>
     </div>
   );

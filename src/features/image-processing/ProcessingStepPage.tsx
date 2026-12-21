@@ -9,26 +9,33 @@ import {
   ArrowRight,
   Eraser,
   Hand,
+  Lasso,
   LassoSelect,
   Paintbrush,
   Redo2,
   RotateCcw,
   Undo2,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 
+import {
+  canDeleteColorInSelection,
+  findPaletteColor,
+} from "../../domain/colorSelection";
 import { isDefaultSettings, isDetailNeutral } from "../../domain/imageSettings";
 import { sampleImageColor } from "../../services/imageService";
 import { buildPreviewUrl } from "../../services/previewUrl";
 import { useProjectStore } from "../../stores/projectStore";
 import { toUiError } from "../../types/errors";
-import type { EditStrokeTool } from "../../types/image";
+import type { EditStrokeTool, RgbaColor } from "../../types/image";
 import {
   formatDimensionsPx,
   formatImageFormat,
   rgbToHex,
 } from "../../utils/format";
 import type { NormalizedPoint } from "../../utils/geometry";
+import { isValidLassoPolygon } from "../../utils/lasso";
 import BackgroundPanel from "./panels/BackgroundPanel";
 import ColorPanel from "./panels/ColorPanel";
 import DetailPanel from "./panels/DetailPanel";
@@ -61,6 +68,12 @@ const TOOL_OPTIONS: Array<{
     label: "Región",
     icon: LassoSelect,
     title: "Eliminar una región cerrada haciendo clic en ella",
+  },
+  {
+    id: "lasso",
+    label: "Lazo",
+    icon: Lasso,
+    title: "Dibujar una selección libre alrededor de una zona",
   },
   { id: "erase", label: "Goma", icon: Eraser, title: "Pintar para volver transparente" },
   {
@@ -103,6 +116,9 @@ export default function ProcessingStepPage() {
     (state) => state.applyRegionSelection,
   );
   const applyEditStroke = useProjectStore((state) => state.applyEditStroke);
+  const applyColorDeletionInSelection = useProjectStore(
+    (state) => state.applyColorDeletionInSelection,
+  );
   const undoEdit = useProjectStore((state) => state.undoEdit);
   const redoEdit = useProjectStore((state) => state.redoEdit);
 
@@ -113,20 +129,42 @@ export default function ProcessingStepPage() {
   const [activeTool, setActiveTool] = useState<CanvasTool>("pan");
   const [brushSize, setBrushSize] = useState(DEFAULT_BRUSH_SIZE);
   const [canvasResetKey, setCanvasResetKey] = useState(0);
+  const [lassoSelection, setLassoSelection] = useState<NormalizedPoint[] | null>(
+    null,
+  );
+  const [selectedPaletteColor, setSelectedPaletteColor] =
+    useState<RgbaColor | null>(null);
+  const [isDeletingColor, setIsDeletingColor] = useState(false);
 
   usePreviewRunner(source?.sourceId ?? null, settings);
 
   useEffect(() => {
-    if (!isSampling) return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key !== "Escape") return;
+      if (isSampling) {
         setIsSampling(false);
         setViewMode("result");
+      } else if (activeTool === "lasso" && lassoSelection) {
+        setLassoSelection(null);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isSampling]);
+  }, [isSampling, activeTool, lassoSelection]);
+
+  useEffect(() => {
+    setLassoSelection(null);
+    setSelectedPaletteColor(null);
+    setIsDeletingColor(false);
+  }, [source?.sourceId]);
+
+  useEffect(() => {
+    if (!selectedPaletteColor) return;
+    const currentPalette = preview?.palette ?? [];
+    if (!findPaletteColor(currentPalette, selectedPaletteColor)) {
+      setSelectedPaletteColor(null);
+    }
+  }, [preview?.palette, selectedPaletteColor]);
 
   if (!source) {
     return <Navigate to="/nuevo-proyecto/imagen" replace />;
@@ -139,6 +177,15 @@ export default function ProcessingStepPage() {
   const previewAspect = preview
     ? preview.previewWidth / preview.previewHeight
     : source.width / source.height;
+  const palette = preview?.palette ?? [];
+  const activePaletteColor = findPaletteColor(palette, selectedPaletteColor);
+  const canDeleteColor = canDeleteColorInSelection({
+    colorReductionEnabled: settings.colorReduction.enabled,
+    hasPalette: palette.length > 0,
+    hasLassoSelection: isValidLassoPolygon(lassoSelection),
+    hasSelectedColor: activePaletteColor !== null,
+    isProcessing: isProcessing || isDeletingColor,
+  });
 
   function handleTabKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
@@ -209,6 +256,50 @@ export default function ProcessingStepPage() {
     if (!outcome) {
       // La edición falló: descarta el trazo provisional del canvas.
       setCanvasResetKey((value) => value + 1);
+    }
+  }
+
+  function handleLassoComplete(points: NormalizedPoint[]) {
+    setLassoSelection(points);
+  }
+
+  function handleClearLasso() {
+    setLassoSelection(null);
+  }
+
+  function handleSelectPaletteColor(color: RgbaColor | null) {
+    setSelectedPaletteColor(
+      color ? { r: color.r, g: color.g, b: color.b, a: color.a } : null,
+    );
+  }
+
+  async function handleDeleteColorInSelection() {
+    if (!isValidLassoPolygon(lassoSelection) || !activePaletteColor) return;
+    const color: RgbaColor = {
+      r: activePaletteColor.r,
+      g: activePaletteColor.g,
+      b: activePaletteColor.b,
+      a: activePaletteColor.a,
+    };
+    setIsDeletingColor(true);
+    try {
+      const outcome = await applyColorDeletionInSelection(lassoSelection, color);
+      if (!outcome) {
+        toast.error("No se pudo eliminar el color en la selección.");
+        return;
+      }
+      if (outcome.changedPixels === 0) {
+        toast.info(
+          "No se encontraron píxeles de ese color dentro del área seleccionada.",
+        );
+        return;
+      }
+      const pixelLabel = outcome.changedPixels === 1 ? "píxel" : "píxeles";
+      toast.success(
+        `Se eliminaron ${outcome.changedPixels} ${pixelLabel} de ${rgbToHex(color)} dentro de la selección.`,
+      );
+    } finally {
+      setIsDeletingColor(false);
     }
   }
 
@@ -345,6 +436,19 @@ export default function ProcessingStepPage() {
                 </div>
               )}
 
+              {(activeTool === "lasso" || lassoSelection) && (
+                <button
+                  type="button"
+                  className="btn btn--ghost btn--sm prep-lasso-clear"
+                  onClick={handleClearLasso}
+                  disabled={!lassoSelection}
+                  title="Quitar la selección del lazo"
+                >
+                  <X size={13} aria-hidden="true" />
+                  Limpiar lazo
+                </button>
+              )}
+
               <div
                 className="prep-history"
                 role="group"
@@ -407,6 +511,8 @@ export default function ProcessingStepPage() {
               onStrokeCommit={(tool, points) =>
                 void handleStrokeCommit(tool, points)
               }
+              lassoSelection={lassoSelection}
+              onLassoComplete={handleLassoComplete}
             />
           </div>
         </section>
@@ -462,10 +568,15 @@ export default function ProcessingStepPage() {
             {activePanel === "color" && (
               <ColorPanel
                 colorReduction={settings.colorReduction}
-                palette={preview?.palette ?? []}
+                palette={palette}
                 colorCount={preview?.colorCount ?? 0}
-                isProcessing={isProcessing}
+                isProcessing={isProcessing || isDeletingColor}
+                selectedColor={activePaletteColor}
+                hasLassoSelection={isValidLassoPolygon(lassoSelection)}
+                canDeleteInSelection={canDeleteColor}
                 onPatch={setColorReduction}
+                onSelectColor={handleSelectPaletteColor}
+                onDeleteColorInSelection={() => void handleDeleteColorInSelection()}
                 onReset={() => resetSection("color")}
               />
             )}
@@ -490,8 +601,10 @@ export default function ProcessingStepPage() {
 
           <p className="prep-panel__note">
             Las eliminaciones, la goma y la restauración viven en una máscara
-            editable; cambiar color, tono o detalle no las destruye. La imagen
-            original permanece intacta.
+            editable; cambiar color, tono o detalle no las destruye. Las
+            eliminaciones de color por lazo se aplican sobre el resultado
+            cuantizado y se conservan en el mismo historial. La imagen original
+            permanece intacta.
           </p>
         </section>
       </div>

@@ -1,14 +1,15 @@
 //! Historial de ediciones y rasterización de trazos sobre la máscara.
 //!
-//! El historial almacena únicamente deltas de píxeles (`PixelChange`), no
-//! copias de la imagen RGBA ni de la máscara completa. Cada operación
-//! (selección de región, trazo de goma, trazo de restauración) registra los
-//! píxeles que realmente cambiaron con su estado anterior y posterior. Undo y
-//! rehacer aplican esos deltas en orden determinista; una operación nueva
-//! después de deshacer descarta la rama de rehacer.
+//! El historial almacena operaciones compactas: deltas de píxeles para las
+//! ediciones de máscara (`PixelChange`) y operaciones semánticas (polígono y
+//! color exacto) para las eliminaciones locales de color de la paleta. Nunca
+//! guarda copias de la imagen RGBA ni de la máscara completa. Undo y rehacer
+//! aplican o revierten las operaciones en orden cronológico determinista; una
+//! operación nueva después de deshacer descarta la rama de rehacer.
 
 use serde::{Deserialize, Serialize};
 
+use crate::image_processing::color_removal::ColorDeletionOperation;
 use crate::image_processing::error::ImageProcessingError;
 use crate::image_processing::mask::{
     CorrectionMask, EDIT_ERASE, EDIT_RESTORE, validate_normalized_point,
@@ -33,13 +34,24 @@ pub struct PixelChange {
     pub after: u8,
 }
 
-/// Operación reversible compuesta por los píxeles que cambiaron.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EditOperation {
-    pub changes: Vec<PixelChange>,
+/// Operación reversible del historial cronológico.
+#[derive(Debug, Clone, PartialEq)]
+pub enum EditOperation {
+    Mask { changes: Vec<PixelChange> },
+    ColorDeletion(ColorDeletionOperation),
 }
 
-/// Pila de deshacer/rehacer basada en deltas.
+/// Resultado de deshacer o rehacer un paso del historial.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HistoryStep {
+    /// Cambió la máscara; indica cuántos píxeles se restauraron o reaplicaron.
+    Mask { changed_pixels: u32 },
+    /// Cambió la lista de eliminaciones de color; el resultado se recalcula al
+    /// volver a procesar la imagen.
+    ColorDeletion,
+}
+
+/// Pila de deshacer/rehacer compartida por máscara y eliminaciones de color.
 #[derive(Debug, Default)]
 pub struct EditHistory {
     operations: Vec<EditOperation>,
@@ -59,42 +71,77 @@ impl EditHistory {
         self.cursor < self.operations.len()
     }
 
-    /// Registra una operación nueva. Los cambios vacíos se ignoran para que un
-    /// trazo sin efecto no ocupe un paso del historial.
+    /// Registra una operación de máscara nueva. Los cambios vacíos se ignoran
+    /// para que un trazo sin efecto no ocupe un paso del historial.
     pub fn record(&mut self, changes: Vec<PixelChange>) {
         if changes.is_empty() {
             return;
         }
+        self.push_operation(EditOperation::Mask { changes });
+    }
+
+    /// Registra una eliminación local de color. Debe llamarse solo si la
+    /// operación produjo coincidencias, para no añadir pasos vacíos.
+    pub fn record_color_deletion(&mut self, operation: ColorDeletionOperation) {
+        self.push_operation(EditOperation::ColorDeletion(operation));
+    }
+
+    fn push_operation(&mut self, operation: EditOperation) {
         self.operations.truncate(self.cursor);
-        self.operations.push(EditOperation { changes });
+        self.operations.push(operation);
         self.cursor = self.operations.len();
     }
 
-    /// Deshace la última operación aplicada y devuelve los píxeles restaurados.
-    pub fn undo(&mut self, mask: &mut CorrectionMask) -> u32 {
-        if self.cursor == 0 {
-            return 0;
-        }
-        self.cursor -= 1;
-        let operation = &self.operations[self.cursor];
-        for change in operation.changes.iter().rev() {
-            mask.set_state_at_index(change.index as usize, change.before);
-        }
-        operation.changes.len() as u32
+    /// Eliminaciones de color activas en su orden cronológico.
+    pub fn color_deletions(&self) -> Vec<ColorDeletionOperation> {
+        self.operations[..self.cursor]
+            .iter()
+            .filter_map(|operation| match operation {
+                EditOperation::ColorDeletion(deletion) => Some(deletion.clone()),
+                EditOperation::Mask { .. } => None,
+            })
+            .collect()
     }
 
-    /// Rehace la siguiente operación y devuelve los píxeles reaplicados.
-    pub fn redo(&mut self, mask: &mut CorrectionMask) -> u32 {
+    /// Deshace la última operación aplicada. Las operaciones de máscara
+    /// restauran sus deltas; las de color simplemente salen de la lista activa.
+    pub fn undo(&mut self, mask: &mut CorrectionMask) -> Option<HistoryStep> {
+        if self.cursor == 0 {
+            return None;
+        }
+        self.cursor -= 1;
+        match &self.operations[self.cursor] {
+            EditOperation::Mask { changes } => {
+                for change in changes.iter().rev() {
+                    mask.set_state_at_index(change.index as usize, change.before);
+                }
+                Some(HistoryStep::Mask {
+                    changed_pixels: changes.len() as u32,
+                })
+            }
+            EditOperation::ColorDeletion(_) => Some(HistoryStep::ColorDeletion),
+        }
+    }
+
+    /// Rehace la siguiente operación descartada por un deshacer.
+    pub fn redo(&mut self, mask: &mut CorrectionMask) -> Option<HistoryStep> {
         if self.cursor >= self.operations.len() {
-            return 0;
+            return None;
         }
         let operation = &self.operations[self.cursor];
-        for change in &operation.changes {
-            mask.set_state_at_index(change.index as usize, change.after);
-        }
-        let changed = operation.changes.len() as u32;
+        let step = match operation {
+            EditOperation::Mask { changes } => {
+                for change in changes {
+                    mask.set_state_at_index(change.index as usize, change.after);
+                }
+                HistoryStep::Mask {
+                    changed_pixels: changes.len() as u32,
+                }
+            }
+            EditOperation::ColorDeletion(_) => HistoryStep::ColorDeletion,
+        };
         self.cursor += 1;
-        changed
+        Some(step)
     }
 }
 
@@ -269,6 +316,7 @@ fn distance_to_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::image_processing::color_removal::ColorDeletionOperation;
     use crate::image_processing::mask::{EDIT_ERASE, EDIT_NONE, EDIT_RESTORE};
 
     fn center_of(x: u32, y: u32, width: u32, height: u32) -> (f32, f32) {
@@ -337,12 +385,18 @@ mod tests {
         assert_eq!(mask.state_at(1, 0), EDIT_RESTORE);
         assert_eq!(mask.state_at(2, 0), EDIT_RESTORE);
 
-        assert_eq!(history.undo(&mut mask), 2);
+        assert_eq!(
+            history.undo(&mut mask),
+            Some(HistoryStep::Mask { changed_pixels: 2 })
+        );
         assert_eq!(mask.state_at(1, 0), EDIT_ERASE);
         assert_eq!(mask.state_at(2, 0), EDIT_NONE);
         assert!(history.can_redo());
 
-        assert_eq!(history.redo(&mut mask), 2);
+        assert_eq!(
+            history.redo(&mut mask),
+            Some(HistoryStep::Mask { changed_pixels: 2 })
+        );
         assert_eq!(mask.state_at(1, 0), EDIT_RESTORE);
         assert_eq!(mask.state_at(2, 0), EDIT_RESTORE);
 
@@ -351,6 +405,40 @@ mod tests {
         history.record(replacement);
         assert!(!history.can_redo());
         assert_eq!(mask.state_at(3, 0), EDIT_ERASE);
+    }
+
+    #[test]
+    fn color_deletions_share_chronological_history_with_mask_operations() {
+        let mut mask = CorrectionMask::new(4, 1);
+        let mut history = EditHistory::new();
+        let deletion = ColorDeletionOperation {
+            polygon: vec![(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)],
+            color: [10, 20, 30, 255],
+        };
+
+        history.record(apply_state_to_indices(&mut mask, &[0], EDIT_ERASE));
+        history.record_color_deletion(deletion.clone());
+        assert_eq!(history.color_deletions(), vec![deletion.clone()]);
+
+        assert_eq!(history.undo(&mut mask), Some(HistoryStep::ColorDeletion));
+        assert!(history.color_deletions().is_empty());
+        assert_eq!(mask.state_at(0, 0), EDIT_ERASE);
+        assert!(history.can_redo());
+
+        assert_eq!(
+            history.undo(&mut mask),
+            Some(HistoryStep::Mask { changed_pixels: 1 })
+        );
+        assert_eq!(mask.state_at(0, 0), EDIT_NONE);
+        assert!(!history.can_undo());
+
+        assert_eq!(
+            history.redo(&mut mask),
+            Some(HistoryStep::Mask { changed_pixels: 1 })
+        );
+        assert_eq!(history.redo(&mut mask), Some(HistoryStep::ColorDeletion));
+        assert_eq!(history.color_deletions(), vec![deletion]);
+        assert!(!history.can_redo());
     }
 
     #[test]

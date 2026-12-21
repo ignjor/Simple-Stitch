@@ -9,6 +9,7 @@ const {
   releaseImageMock,
   selectRegionMock,
   applyEditStrokeMock,
+  deleteColorInSelectionMock,
   undoEditMock,
   redoEditMock,
 } = vi.hoisted(() => ({
@@ -16,6 +17,7 @@ const {
   releaseImageMock: vi.fn(),
   selectRegionMock: vi.fn(),
   applyEditStrokeMock: vi.fn(),
+  deleteColorInSelectionMock: vi.fn(),
   undoEditMock: vi.fn(),
   redoEditMock: vi.fn(),
 }));
@@ -27,6 +29,7 @@ vi.mock("../services/imageService", () => ({
   sampleImageColor: vi.fn(),
   selectRegion: selectRegionMock,
   applyEditStroke: applyEditStrokeMock,
+  deleteColorInSelection: deleteColorInSelectionMock,
   undoEdit: undoEditMock,
   redoEdit: redoEditMock,
 }));
@@ -269,6 +272,83 @@ describe("estado del proyecto", () => {
     expect(outcome).toBeNull();
     expect(useProjectStore.getState().processingError?.message).toBe(
       "No se pudo seleccionar la región.",
+    );
+    expect(useProjectStore.getState().canUndo).toBe(false);
+    expect(processImageMock).not.toHaveBeenCalled();
+  });
+
+  it("elimina un color en el lazo enviando polígono y color exacto una sola vez", async () => {
+    processImageMock.mockResolvedValue(processResult(1, 1));
+    deleteColorInSelectionMock.mockResolvedValue({
+      changedPixels: 18,
+      canUndo: true,
+      canRedo: false,
+    });
+    useProjectStore.getState().applyImportedImage(source);
+    const settings = useProjectStore.getState().settings;
+    const polygon = [
+      { x: 0.1, y: 0.1 },
+      { x: 0.9, y: 0.1 },
+      { x: 0.9, y: 0.5 },
+    ];
+    const color = { r: 150, g: 150, b: 150, a: 255 };
+
+    const outcome = await useProjectStore
+      .getState()
+      .applyColorDeletionInSelection(polygon, color);
+
+    expect(deleteColorInSelectionMock).toHaveBeenCalledTimes(1);
+    expect(deleteColorInSelectionMock).toHaveBeenCalledWith(
+      "img-1",
+      polygon,
+      color,
+      settings,
+    );
+    expect(outcome).toEqual({ changedPixels: 18, canUndo: true, canRedo: false });
+    expect(useProjectStore.getState().canUndo).toBe(true);
+    expect(processImageMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("no solicita nueva vista previa cuando no hay píxeles coincidentes", async () => {
+    deleteColorInSelectionMock.mockResolvedValue({
+      changedPixels: 0,
+      canUndo: false,
+      canRedo: false,
+    });
+    useProjectStore.getState().applyImportedImage(source);
+
+    const outcome = await useProjectStore.getState().applyColorDeletionInSelection(
+      [
+        { x: 0, y: 0 },
+        { x: 1, y: 0 },
+        { x: 1, y: 1 },
+      ],
+      { r: 1, g: 2, b: 3, a: 255 },
+    );
+
+    expect(outcome?.changedPixels).toBe(0);
+    expect(processImageMock).not.toHaveBeenCalled();
+    expect(useProjectStore.getState().canUndo).toBe(false);
+  });
+
+  it("propaga errores de la eliminación de color sin dejar historial", async () => {
+    deleteColorInSelectionMock.mockRejectedValue(
+      new Error("La reducción de colores debe estar activa."),
+    );
+    useProjectStore.getState().applyImportedImage(source);
+
+    const outcome = await useProjectStore.getState().applyColorDeletionInSelection(
+      [
+        { x: 0, y: 0 },
+        { x: 1, y: 0 },
+        { x: 1, y: 1 },
+      ],
+      { r: 1, g: 2, b: 3, a: 255 },
+    );
+
+    expect(outcome).toBeNull();
+    expect(useProjectStore.getState().processingError?.message).toBe(
+      "La reducción de colores debe estar activa.",
     );
     expect(useProjectStore.getState().canUndo).toBe(false);
     expect(processImageMock).not.toHaveBeenCalled();

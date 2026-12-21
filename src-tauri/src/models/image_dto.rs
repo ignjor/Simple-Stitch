@@ -27,6 +27,18 @@ pub struct PaletteColorDto {
     pub g: u8,
     pub b: u8,
     pub a: u8,
+    /// Píxeles visibles del resultado final que tienen exactamente este color.
+    pub pixel_count: u32,
+}
+
+/// Color RGBA exacto que identifica una muestra de la paleta.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RgbaColorDto {
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
 }
 
 /// Resultado de procesar la imagen con unos ajustes concretos.
@@ -43,7 +55,8 @@ pub struct ProcessResultDto {
     pub preview_width: u32,
     pub preview_height: u32,
     pub has_transparency: bool,
-    /// Colores visibles de la paleta (alfa > 0). Vacía si la reducción está desactivada.
+    /// Colores visibles reales del resultado final con su recuento de píxeles.
+    /// Vacía si la reducción está desactivada.
     pub palette: Vec<PaletteColorDto>,
     pub color_count: u32,
 }
@@ -68,11 +81,11 @@ pub struct NormalizedPointDto {
     pub y: f32,
 }
 
-/// Resultado de una operación de edición sobre la máscara.
+/// Resultado de una operación de edición.
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditResultDto {
-    /// Píxeles de la máscara que cambiaron de estado con esta operación.
+    /// Píxeles afectados por esta operación (máscara o eliminación de color).
     pub changed_pixels: u32,
     pub can_undo: bool,
     pub can_redo: bool,

@@ -20,3 +20,13 @@
 - Visor reescrito sobre canvas con zoom/pan, controles visibles, indicador de porcentaje, pincel escalado, trazos provisionales agrupados por gesto y coordenadas normalizadas; `utils/viewport.ts` con pruebas deterministas.
 - Añadidas pruebas Rust de logotipos O/A/B/R, fondos de color, tolerancias, goma/restauración exactas, historial, transparencia y preview sin colores ajenos; pruebas frontend de visor, coordenadas, store y flujo.
 - Documentación actualizada (`README.md`, `DATA/DATA.md`, `PRODUCT.md`, `DESIGN.md`, brief de superficie y memoria).
+
+## 2026-12-20 — Fase 1.2 (lazo y eliminación selectiva de color)
+
+- Añadido `color_removal.rs`: operación semántica polígono + RGBA exacto, geometría par-impar con límites incluidos, eliminación exacta sobre resultado cuantizado y conteo de coincidencias considerando eliminaciones activas.
+- `EditHistory` pasa a ser cronológico y compartido: operaciones de máscara por deltas y eliminaciones de color semánticas; undo/redo coherentes entre goma, restauración, regiones y color.
+- Pipeline separado en `build_quantized_base` + `process_from_base`; `ImageStore` cachea la base cuantizada por ajustes/versión de máscara y reaplica las operaciones locales activas. Paleta final con `pixelCount` real por color; se retiran colores sin píxeles visibles.
+- Nuevo comando `delete_color_in_selection`, DTO `RgbaColorDto`, `PaletteColorDto.pixelCount` y acción explícita en el panel Color; selección de muestra, referencia de color, recuentos y estados deshabilitados.
+- Nueva herramienta Lazo en el visor: captura libre en frontend, polígono normalizado reutilizando `viewport.ts`, overlay SVG discreto, limpiar/sustituir selección, conservación tras eliminar color y sin invocar Rust por movimiento.
+- Pruebas Rust de polígonos, límites, transparencia, colores parecidos, sin coincidencias, reaplicación, caché, historial cronológico y roundtrip PNG→preview; pruebas frontend de identidad de color, lógica del lazo, ColorPanel, visor y store.
+- Documentación actualizada (`README.md`, `DATA/DATA.md`, `PRODUCT.md`, `DESIGN.md`, brief y memoria).

@@ -17,6 +17,7 @@ function renderCompare(
     brushSize?: number;
     isSampling?: boolean;
     preservePaletteColors?: boolean;
+    lassoSelection?: { x: number; y: number }[] | null;
   } = {},
 ) {
   return renderToStaticMarkup(
@@ -34,6 +35,8 @@ function renderCompare(
       isSampling={options.isSampling ?? false}
       preservePaletteColors={options.preservePaletteColors ?? false}
       resetSignal={0}
+      lassoSelection={options.lassoSelection ?? null}
+      onLassoComplete={() => undefined}
       onSample={() => undefined}
       onRegionSelect={() => undefined}
       onStrokeCommit={() => undefined}
@@ -98,5 +101,36 @@ describe("comparador y visor de procesamiento", () => {
   it("muestra el resultado sin interpolación visual cuando se conserva la paleta", () => {
     const html = renderCompare("result", 40, { preservePaletteColors: true });
     expect(html).toContain("image-rendering:pixelated");
+  });
+
+  it("indica la herramienta Lazo y dibuja el contorno de la selección activa", () => {
+    const lassoSelection = [
+      { x: 0.1, y: 0.1 },
+      { x: 0.9, y: 0.1 },
+      { x: 0.5, y: 0.8 },
+    ];
+    const html = renderCompare("result", 40, {
+      activeTool: "lasso",
+      lassoSelection,
+    });
+    expect(html).toContain("is-lasso-tool");
+    expect(html).toContain("Dibuja un lazo alrededor de la zona");
+    expect(html).toContain("preview-lasso");
+    expect(html).toContain('class="preview-lasso__shape"');
+    expect(html).toContain("<polygon");
+  });
+
+  it("conserva la selección del lazo en modo comparación sin interferir con el visor", () => {
+    const html = renderCompare("compare", 40, {
+      activeTool: "lasso",
+      lassoSelection: [
+        { x: 0.2, y: 0.2 },
+        { x: 0.8, y: 0.2 },
+        { x: 0.8, y: 0.8 },
+      ],
+    });
+    expect(html).toContain("preview-compare__handle");
+    expect(html).toContain('aria-label="Zoom del visor"');
+    expect(html).toContain("preview-lasso__shape");
   });
 });

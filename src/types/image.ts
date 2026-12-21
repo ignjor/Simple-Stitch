@@ -19,8 +19,13 @@ export interface RgbColor {
   b: number;
 }
 
-export interface PaletteColor extends RgbColor {
+export interface RgbaColor extends RgbColor {
   a: number;
+}
+
+export interface PaletteColor extends RgbaColor {
+  /** Píxeles visibles del resultado final que tienen exactamente este color. */
+  pixelCount: number;
 }
 
 export interface BackgroundSettings {

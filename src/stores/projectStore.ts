@@ -18,6 +18,7 @@ import type {
   ImageSourceInfo,
   NoiseReductionLevel,
   PaletteColor,
+  RgbaColor,
 } from "../types/image";
 import {
   fitImageWithinArea,
@@ -68,6 +69,10 @@ interface ProjectState {
     brushSize: number,
     points: NormalizedPoint[],
   ) => Promise<EditOutcome | null>;
+  applyColorDeletionInSelection: (
+    polygon: NormalizedPoint[],
+    color: RgbaColor,
+  ) => Promise<EditOutcome | null>;
   undoEdit: () => Promise<EditOutcome | null>;
   redoEdit: () => Promise<EditOutcome | null>;
 }
@@ -93,6 +98,7 @@ export const useProjectStore = create<ProjectState>()((set, get) => {
 
   function scheduleEdit(
     task: (sourceId: string) => Promise<EditOutcome>,
+    shouldPreview: (result: EditOutcome) => boolean = () => true,
   ): Promise<EditOutcome | null> {
     const sourceId = get().source?.sourceId;
     if (!sourceId) return Promise.resolve(null);
@@ -103,7 +109,9 @@ export const useProjectStore = create<ProjectState>()((set, get) => {
         const result = await task(sourceId);
         if (get().source?.sourceId !== sourceId) return null;
         set({ canUndo: result.canUndo, canRedo: result.canRedo });
-        void get().runPreview();
+        if (shouldPreview(result)) {
+          void get().runPreview();
+        }
         return result;
       } catch (error) {
         if (get().source?.sourceId !== sourceId) return null;
@@ -278,15 +286,27 @@ export const useProjectStore = create<ProjectState>()((set, get) => {
 
   applyRegionSelection: (point) => {
     const settings = get().settings;
-    return scheduleEdit((sourceId) =>
-      imageService.selectRegion(sourceId, point.x, point.y, settings),
+    return scheduleEdit(
+      (sourceId) => imageService.selectRegion(sourceId, point.x, point.y, settings),
+      (result) => result.changedPixels > 0,
     );
   },
 
   applyEditStroke: (tool, brushSize, points) =>
-    scheduleEdit((sourceId) =>
-      imageService.applyEditStroke(sourceId, tool, brushSize, points),
+    scheduleEdit(
+      (sourceId) =>
+        imageService.applyEditStroke(sourceId, tool, brushSize, points),
+      (result) => result.changedPixels > 0,
     ),
+
+  applyColorDeletionInSelection: (polygon, color) => {
+    const settings = get().settings;
+    return scheduleEdit(
+      (sourceId) =>
+        imageService.deleteColorInSelection(sourceId, polygon, color, settings),
+      (result) => result.changedPixels > 0,
+    );
+  },
 
   undoEdit: () => scheduleEdit((sourceId) => imageService.undoEdit(sourceId)),
 

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use image::{Rgba, RgbaImage};
 use libimgquant::RGBA;
 
@@ -10,8 +12,48 @@ pub struct QuantizedImage {
     /// Colores visibles de la paleta que realmente aparecen en el resultado a
     /// resolución completa, en el orden de la paleta del cuantizador.
     pub palette: Vec<[u8; 4]>,
-    /// Número de colores visibles distintos presentes en el resultado.
-    pub visible_color_count: u32,
+}
+
+/// Color visible de la paleta final con su recuento real de píxeles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaletteEntry {
+    pub rgba: [u8; 4],
+    pub pixel_count: u32,
+}
+
+/// Recuenta los colores visibles de una imagen final.
+///
+/// El orden se conserva a partir de `preferred_order` (la paleta base del
+/// cuantizador) para que los colores restantes mantengan su posición estable.
+/// Si apareciera algún color fuera de ese orden se añade al final ordenado de
+/// forma determinista. Los píxeles con alfa 0 nunca generan entrada.
+pub fn collect_palette_stats(image: &RgbaImage, preferred_order: &[[u8; 4]]) -> Vec<PaletteEntry> {
+    let mut counts: HashMap<[u8; 4], u32> = HashMap::new();
+    for pixel in image.pixels() {
+        if pixel[3] == 0 {
+            continue;
+        }
+        let rgba = [pixel[0], pixel[1], pixel[2], pixel[3]];
+        *counts.entry(rgba).or_insert(0) += 1;
+    }
+
+    let mut entries = Vec::with_capacity(counts.len());
+    for &rgba in preferred_order {
+        if let Some(pixel_count) = counts.remove(&rgba) {
+            entries.push(PaletteEntry { rgba, pixel_count });
+        }
+    }
+    let mut extras: Vec<[u8; 4]> = counts.keys().copied().collect();
+    extras.sort_unstable();
+    for rgba in extras {
+        if let Some(pixel_count) = counts.get(&rgba) {
+            entries.push(PaletteEntry {
+                rgba,
+                pixel_count: *pixel_count,
+            });
+        }
+    }
+    entries
 }
 
 /// Reduce la paleta de la imagen RGBA usando `libimgquant`.
@@ -102,12 +144,9 @@ pub fn quantize_image(
             palette_entries.push(entry);
         }
     }
-    let visible_color_count = palette_entries.len() as u32;
-
     Ok(QuantizedImage {
         pixels: output,
         palette: palette_entries,
-        visible_color_count,
     })
 }
 
@@ -144,8 +183,8 @@ mod tests {
     fn respects_maximum_visible_colors_and_keeps_transparency() {
         let image = four_color_image_with_transparency();
         let result = quantize_image(&image, 3, false).expect("cuantización válida");
+        assert!(!result.palette.is_empty());
         assert!(result.palette.len() <= 3);
-        assert!(result.visible_color_count <= 3);
         assert_eq!(result.pixels.get_pixel(0, 15)[3], 0);
         assert_eq!(result.pixels.get_pixel(0, 0)[3], 255);
     }
@@ -186,7 +225,6 @@ mod tests {
             }
         }
 
-        assert_eq!(result.palette.len() as u32, result.visible_color_count);
         assert_eq!(result.palette.len(), used_visible_colors.len());
         for color in &result.palette {
             assert!(used_visible_colors.contains(color));
@@ -194,5 +232,37 @@ mod tests {
         for color in &used_visible_colors {
             assert!(result.palette.contains(color));
         }
+    }
+
+    #[test]
+    fn palette_stats_follow_preferred_order_and_ignore_transparency() {
+        const RED: [u8; 4] = [255, 0, 0, 255];
+        const BLUE: [u8; 4] = [0, 0, 255, 255];
+        const GREEN: [u8; 4] = [0, 180, 0, 255];
+        let mut image = RgbaImage::from_pixel(4, 2, Rgba([0, 0, 0, 0]));
+        image.put_pixel(0, 0, Rgba(RED));
+        image.put_pixel(1, 0, Rgba(RED));
+        image.put_pixel(2, 0, Rgba(BLUE));
+        image.put_pixel(3, 0, Rgba(GREEN));
+        image.put_pixel(0, 1, Rgba(RED));
+
+        let stats = collect_palette_stats(&image, &[BLUE, [9, 9, 9, 255], RED]);
+        assert_eq!(
+            stats,
+            vec![
+                PaletteEntry {
+                    rgba: BLUE,
+                    pixel_count: 1
+                },
+                PaletteEntry {
+                    rgba: RED,
+                    pixel_count: 3
+                },
+                PaletteEntry {
+                    rgba: GREEN,
+                    pixel_count: 1
+                },
+            ]
+        );
     }
 }
