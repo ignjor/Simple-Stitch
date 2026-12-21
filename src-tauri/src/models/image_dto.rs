@@ -1,4 +1,6 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+use crate::image_processing::edits::EditOutcome;
 
 /// Metadatos de la imagen importada que recibe el frontend.
 #[derive(Debug, Clone, Serialize)]
@@ -56,4 +58,32 @@ pub struct SampledColorDto {
     pub alpha: u8,
     pub pixel_x: u32,
     pub pixel_y: u32,
+}
+
+/// Punto de un trazo manual en coordenadas normalizadas 0..=1.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NormalizedPointDto {
+    pub x: f32,
+    pub y: f32,
+}
+
+/// Resultado de una operación de edición sobre la máscara.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditResultDto {
+    /// Píxeles de la máscara que cambiaron de estado con esta operación.
+    pub changed_pixels: u32,
+    pub can_undo: bool,
+    pub can_redo: bool,
+}
+
+impl From<EditOutcome> for EditResultDto {
+    fn from(outcome: EditOutcome) -> Self {
+        Self {
+            changed_pixels: outcome.changed_pixels,
+            can_undo: outcome.can_undo,
+            can_redo: outcome.can_redo,
+        }
+    }
 }

@@ -41,6 +41,9 @@ pub enum ImageProcessingError {
     #[error("Muestra de color no válida: {0}")]
     InvalidSample(String),
 
+    #[error("Edición no válida: {0}")]
+    InvalidEdit(String),
+
     #[error("No se pudo procesar la imagen: {0}")]
     Processing(String),
 
@@ -65,6 +68,7 @@ impl ImageProcessingError {
             Self::TooManyPixels { .. } => "too_many_pixels",
             Self::InvalidSettings(_) => "invalid_settings",
             Self::InvalidSample(_) => "invalid_sample",
+            Self::InvalidEdit(_) => "invalid_edit",
             Self::Processing(_) => "processing_failed",
             Self::Quantization(_) => "quantization_failed",
             Self::SourceNotFound => "source_not_found",

@@ -20,6 +20,10 @@ pub fn run() {
             commands::image_commands::inspect_image,
             commands::image_commands::process_image,
             commands::image_commands::sample_image_color,
+            commands::image_commands::select_region,
+            commands::image_commands::apply_edit_stroke,
+            commands::image_commands::undo_edit,
+            commands::image_commands::redo_edit,
             commands::image_commands::release_image
         ])
         .run(tauri::generate_context!())
