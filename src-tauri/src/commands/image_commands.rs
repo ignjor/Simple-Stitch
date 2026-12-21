@@ -1,6 +1,8 @@
 use std::path::Path;
 use std::time::Instant;
 
+use std::sync::Arc;
+
 use tauri::State;
 
 use crate::image_processing::background::sample_color_at;
@@ -13,7 +15,7 @@ use crate::image_processing::pipeline::{
 use crate::image_processing::preview::{
     PREVIEW_MAX_DIMENSION, PreviewResampling, build_preview, build_preview_with,
 };
-use crate::image_processing::session::ImageStore;
+use crate::image_processing::session::{ImageStore, ProcessedResultSnapshot};
 use crate::models::error_dto::CommandErrorDto;
 use crate::models::image_dto::{
     EditResultDto, ImageSourceDto, NormalizedPointDto, PaletteColorDto, ProcessResultDto,
@@ -100,10 +102,6 @@ pub async fn process_image(
     let preview_width = preview.width;
     let preview_height = preview.height;
 
-    let applied = store
-        .apply_result(&source_id, request_id, preview.png)
-        .ok_or_else(|| CommandErrorDto::from(ImageProcessingError::SourceNotFound))?;
-
     let palette: Vec<PaletteColorDto> = processed
         .palette
         .iter()
@@ -115,12 +113,31 @@ pub async fn process_image(
             pixel_count: entry.pixel_count,
         })
         .collect();
+    let visible_color_count = processed.visible_color_count;
+    let has_transparency = processed.has_transparency;
+    let processed_snapshot = ProcessedResultSnapshot {
+        image: Arc::new(processed.image),
+        palette: Arc::new(processed.palette),
+        color_reduction_enabled: settings.color_reduction.enabled,
+        has_transparency,
+        width: snapshot.base.image.width(),
+        height: snapshot.base.image.height(),
+    };
+
+    let applied = store
+        .apply_result(
+            &source_id,
+            request_id,
+            preview.png,
+            Some(processed_snapshot),
+        )
+        .ok_or_else(|| CommandErrorDto::from(ImageProcessingError::SourceNotFound))?;
 
     eprintln!(
         "[image] process ok request={} applied={} visible_colors={} elapsed_ms={}",
         request_id,
         applied.applied,
-        processed.visible_color_count,
+        visible_color_count,
         started.elapsed().as_millis()
     );
 
@@ -133,9 +150,9 @@ pub async fn process_image(
         height: snapshot.base.image.height(),
         preview_width,
         preview_height,
-        has_transparency: processed.has_transparency,
+        has_transparency,
         palette,
-        color_count: processed.visible_color_count,
+        color_count: visible_color_count,
     })
 }
 

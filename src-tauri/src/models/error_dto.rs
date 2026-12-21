@@ -1,6 +1,7 @@
 use serde::Serialize;
 
 use crate::image_processing::error::ImageProcessingError;
+use crate::vector::error::VectorError;
 
 /// Error estructurado que devuelven los comandos Tauri.
 ///
@@ -15,6 +16,15 @@ pub struct CommandErrorDto {
 
 impl From<ImageProcessingError> for CommandErrorDto {
     fn from(error: ImageProcessingError) -> Self {
+        Self {
+            code: error.code().to_string(),
+            message: error.to_string(),
+        }
+    }
+}
+
+impl From<VectorError> for CommandErrorDto {
+    fn from(error: VectorError) -> Self {
         Self {
             code: error.code().to_string(),
             message: error.to_string(),

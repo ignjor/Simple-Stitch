@@ -148,7 +148,7 @@ Paleta contenida: neutros fríos para superficies y tinta, un azul de acción y 
 - Shell de dos columnas: sidebar fijo de `248px` y contenido flexible; por debajo de `1023px` la sidebar se convierte en panel deslizante y aparece una barra superior de `52px`.
 - Contenedor con gutter fluido `clamp(16px, 3vw + 10px, 70px)` y padding vertical de `26px` / `40px`.
 - Encabezados de página con borde inferior y acciones a la derecha; las pantallas de flujo lo sustituyen por una barra de pasos.
-- Rejillas de trabajo: importación `1.35fr / 0.65fr`; bastidor `1.25fr / 0.75fr`; procesamiento `1.5fr / 0.72fr`. Colapsan a una columna en `1100px`, `1080px` y `900px`.
+- Rejillas de trabajo: importación `1.35fr / 0.65fr`; bastidor `1.25fr / 0.75fr`; procesamiento `1.5fr / 0.72fr`; vectorización `1.5fr / 0.78fr`. Colapsan a una columna en `1100px`, `1080px` y `900px` (vectorización en `1080px`).
 - Ritmo de espaciado en múltiplos de 4 px (`4, 8, 12, 16, 20, 24, 32`).
 - Sin alturas fijas que recorten contenido: los paneles crecen con su contenido y la vista previa limita su altura con `min(52vh, 460px)`.
 
@@ -189,6 +189,8 @@ La profundidad se resuelve con bordes de 1 px y capas tonales; las sombras son e
 
 **Vista de bastidor** — SVG proporcional que dibuja el área útil documentada y coloca la imagen centrada; si el diseño excede el área, el marco pasa a discontinuo en `--danger` y se añade aviso textual.
 
+**Pantalla de vectorización (Fase 1.4)** — Reutiliza la estructura de trabajo del editor: cabecera con acciones `Volver al bastidor` y acción primaria `Vectorizar` / `Volver a vectorizar` (o `Vectorizando…` con `LoaderCircle`), avisos en banner para documento obsoleto (raster o diseño cambiados) y errores descartables. La tarjeta principal contiene una barra con selector segmentado `Vector / Raster / Superponer`, deshacer/rehacer con iconos `Undo2`/`Redo2` y metadatos de dimensiones y revisión; en modo superpuesto aparece una fila con `Opacidad del raster` (slider con valor visible). El escenario es un SVG nativo sobre superficie blanca con borde de 1 px: componentes rellenos con el color exacto de la paleta, contorno azul de selección con `vector-effect: non-scaling-stroke`, barra de escala en milímetros (esquina inferior izquierda), controles de zoom reutilizando el patrón del visor (esquina inferior derecha) y una pista contextual discreta en la esquina superior izquierda. En modo edición solo se muestran los nodos del componente seleccionado (rombo para esquina, círculo para curva suave) y sus manijas Bézier (línea fina azul y círculo pequeño); arrastrar es provisional y `Escape` cancela. El panel lateral agrupa tarjetas planas: `Entrada de vectorización` (raster, paleta, transparencia, diseño, bastidor, umbral de alfa y bloqueos), `Propiedades del vector` (paleta con muestra, hex y recuento; selección con área en mm², tamaño, nodos, huecos, límites compartidos, estado, acciones `Editar nodos` y `Eliminar componente`, y conversión esquina/curva suave) y `Calidad del resultado` (estadísticas reales, coincidencia raster con IoU mínimo y advertencias en el bloque de aviso existente). El indicador `Vectorizando imagen…` reserva espacio bajo el visor igual que en Procesamiento.
+
 **Pills y badges** — `pill` base para categoría (`Pequeño / Estándar / Grande`); `compat-badge` con superficie y tinta semánticas (`documented`, `unverified`, `incompatible`) acompañadas siempre de texto.
 
 ## Do's and Don'ts
@@ -206,5 +208,5 @@ La profundidad se resuelve con bordes de 1 px y capas tonales; las sombras son e
 - **Don't** añadir etiquetas tipo "eyebrow" sobre los títulos ni mosaicos de icono en tarjeta encima de encabezados.
 - **Don't** crear un segundo sistema de tokens o duplicar reglas de los estilos de referencia en otro archivo.
 - **Don't** reducir la opacidad del texto deshabilitado hasta perder el contraste legible.
-- **Don't** presentar como implementadas la vectorización, las puntadas o la exportación PES.
+- **Don't** presentar como implementadas la digitalización de puntadas, la simulación o la exportación PES (la vectorización y la edición básica de regiones/nodos sí lo están desde la Fase 1.4).
 

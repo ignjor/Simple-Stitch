@@ -64,24 +64,18 @@ La primera entrega funcional comprende:
 7. Comunicación real React ↔ Rust para las operaciones de imagen.
 8. Pruebas automatizadas de las transformaciones implementadas.
 9. Documentación técnica y actualización del README.
+10. Vectorización (Fase 1.4): vectorización del resultado final en memoria mediante VTracer como biblioteca (Cutout + Spline) con mapa de etiquetas exacto, documento vectorial tipado en milímetros con regiones, componentes, huecos, nodos y límites compartidos, validación topológica con Clipper2, comparación raster de ida y vuelta, editor SVG con selección, reasignación de color, eliminación de componentes y edición de nodos/manijas, historial vectorial propio y detección de documentos obsoletos.
 
 ### Fuera de alcance de esta entrega
 
 No implementar todavía:
 
-- Vectorización VTracer.
-- Editor de regiones o nodos vectoriales.
-- Operaciones booleanas entre objetos de bordado.
-- Generación Tatami.
-- Generación Satin.
-- Underlay.
-- Pull compensation.
-- Optimización de secuencia de puntadas.
-- Simulador de hilo/puntadas.
-- Lectura o escritura PES/PEC.
-- Exportación a PES 4.0.
+- Digitalización de puntadas: Tatami, Satin, underlay y pull compensation.
+- Optimización de secuencia de puntadas y simulación de hilo/puntadas.
+- Lectura o escritura PES/PEC y exportación a PES 4.0.
+- Operaciones booleanas avanzadas de edición vectorial, simplificación manual de regiones y reparación geométrica guiada.
 - Integración de hardware o comunicación con la bordadora.
-- Sistema completo de proyectos recientes/guardados, salvo que ya exista una infraestructura adecuada y su incorporación sea pequeña, segura y esté justificada.
+- Sistema completo de proyectos recientes/guardados y persistencia del documento vectorial, salvo que ya exista una infraestructura adecuada y su incorporación sea pequeña, segura y esté justificada.
 
 No mostrar controles que aparenten realizar funciones que aún no existen.
 
@@ -198,7 +192,7 @@ flowchart TD
     H --> I[Validar y exportar PES]
 ```
 
-### Flujo implementado (Fase 1.1)
+### Flujo implementado (Fase 1.4)
 
 ```mermaid
 flowchart TD
@@ -206,16 +200,18 @@ flowchart TD
     B --> C[Seleccionar PNG/JPG/WebP]
     C --> D[Leer y validar imagen en Rust]
     D --> E[Procesar imagen]
-    E --> F[Fondo exterior, regiones, goma, restauración, color, tono y detalle]
+    E --> F[Fondo exterior, regiones, goma, restauración, lazo de color, tono y detalle]
     F --> G[Comparar original y resultado con zoom y pan]
-    G --> H[Seleccionar área de bastidor]
-    H --> I[Mostrar imagen ajustada al bastidor]
-    I --> J[Conservar ajustes y ediciones del proyecto]
+    G --> H[Seleccionar área de bastidor y tamaño del diseño]
+    H --> I[Vectorizar el resultado final en memoria]
+    I --> J[Documento vectorial validado en milímetros]
+    J --> K[Comparar raster/vector y editar regiones, colores y nodos]
+    K --> L[Conservar ajustes, ediciones raster e historial vectorial del proyecto]
 ```
 
-El orden de la Fase 1.1 es **Imagen → Procesamiento → Bastidor**. La ruta antigua de preparación se retiró para no dejar navegación duplicada ni referencias incorrectas.
+El orden de la Fase 1.4 es **Imagen → Procesamiento → Bastidor → Vectorización**. La ruta antigua de preparación se retiró para no dejar navegación duplicada ni referencias incorrectas.
 
-El paso de vectorización debe quedar documentado como siguiente etapa, pero no implementar un editor falso ni generar vectores ficticios.
+La vectorización usa el resultado final a resolución completa conservado por `ImageStore`, nunca la preview reducida ni una reimportación del archivo. La digitalización de puntadas sigue siendo una etapa posterior y no se presenta como implementada.
 
 ---
 
@@ -538,10 +534,10 @@ Sonner ofrece notificaciones toast dentro de la aplicación; no son notificacion
 
 | Crate / proyecto | Uso futuro | Estado |
 |---|---|---|
-| `vtracer` | Vectorización raster → SVG | Candidato principal; evaluar configuración y calidad |
-| `clipper2-rust` | Booleanas, offset, simplificación y geometría | Candidato fuerte para el motor vectorial |
-| `rayon` | Paralelismo de operaciones CPU-bound | Solo tras profiling |
-| `fast_image_resize` | Resize SIMD | Solo tras medir necesidad |
+| `vtracer` | Vectorización raster → SVG | **Incorporado en Fase 1.4** (1.0.0, biblioteca, Cutout + Spline con frontend categórico propio) |
+| `clipper2-rust` | Booleanas, offset, simplificación y geometría | **Incorporado en Fase 1.4** (2.0.4, validación geométrica y áreas con enteros de 64 bits) |
+| `rayon` | Paralelismo de operaciones CPU-bound | Solo tras profiling; no incorporado |
+| `fast_image_resize` | Resize SIMD | Solo tras medir necesidad; no incorporado |
 | `oxideav-embroidery` | Lectura/decodificación PEC/PES y referencia | Experimental; no asumir exportación PES 4.0 completa |
 | `EmbroideryCraft` | Estudio de algoritmos de puntadas | Referencia de investigación; no incorporar como dependencia |
 
@@ -572,51 +568,41 @@ No fijar versiones desde memoria; usar la versión compatible actual y registrar
 
 ---
 
-## 8. Vectorización futura
+## 8. Vectorización (implementada en Fase 1.4)
 
-La vectorización no pertenece a la primera entrega, pero debe orientar las decisiones del pipeline de imagen.
+La vectorización parte del resultado final en memoria de `ImageStore` a resolución completa y con la paleta real del procesamiento. Nunca reimporta el archivo ni usa la preview reducida.
 
 ### 8.1 VTracer
 
-VTracer es un candidato principal para convertir imágenes raster en SVG. La versión 1.0 documenta una arquitectura por etapas —segmentación, ajuste de curvas, ajuste de color y optimización de salida— y puede usarse como biblioteca Rust.
+VTracer 1.0 se usa como biblioteca Rust (sin proceso externo). La arquitectura por etapas (segmentación, ajuste de curvas, ajuste de color y optimización de salida) se aprovecha así:
+
+- Frontend categórico propio que implementa el trait público `Frontend`: una capa por color visible con su máscara exacta y su RGB real. No hay reclustering ni cuantización adicional.
+- `Hierarchical::Cutout` (mosaico sin costuras) + `FitMode::Spline` como modo principal; `Pixel` y `Polygon` quedan disponibles para pruebas y validación exacta.
+- `color_precision = 8`, `layer_difference = 0`, `filter_speckle = 0`, `max_colors = None`, paleta automática vacía, fitters de color sustituidos por `Identity` y optimizadores desactivados para conservar colores y coordenadas exactas.
+- Detección de esquinas con `corner_threshold = 60°`, curvas con `length_threshold = 4 px`, `splice_threshold = 45°` y simplificación `1.5 px` (desactivable). La salida se valida: un color ajeno a la paleta se rechaza.
 
 Documentación: https://docs.rs/vtracer/latest/vtracer/
 
-Puntos a evaluar con imágenes reales:
-
-- `Hierarchical::Cutout` frente a modos alternativos.
-- Conservación de huecos y zonas transparentes.
-- Segmentación por color.
-- Cantidad mínima de regiones.
-- Suavizado y fidelidad de curvas.
-- Ruido, puntos aislados y regiones diminutas.
-- Orden/capas y solapamientos.
-- Rendimiento con resoluciones de logos reales.
-
-No asumir que cualquier SVG generado por VTracer ya es apto para bordado.
-
 ### 8.2 Geometría y booleanas
 
-`clipper2-rust` ofrece operaciones de intersección, unión, diferencia, XOR, offset, clipping rectangular, simplificación y representación jerárquica de polígonos con huecos.
+`clipper2-rust` 2.0.4 se usa con enteros de 64 bits a 1.000.000 unidades por milímetro (con validación de finitud, rango y desbordamiento) para:
+
+- Detectar autointersecciones comparando el área firmada de la unión de los anillos de un componente con su área neta.
+- Comprobar huecos dentro del contorno exterior y calcular anidamiento entre componentes.
+- Ofrecer simplificación poligonal con presupuesto físico (la simplificación principal ocurre en las curvas Bézier de VTracer para no deformar dos veces).
+- Mantener disponibles `PolyTree` y operaciones booleanas para fases posteriores (offsets, preparación de relleno).
+
+No se une indiscriminadamente un mismo color: las islas independientes siguen siendo componentes separados. No eliminar automáticamente todas las superposiciones: algunas son intencionales en digitalización.
 
 Documentación: https://docs.rs/clipper2-rust/latest/clipper2_rust/
 
-Usos futuros:
+### 8.3 Cuantización, limpieza y documento
 
-- Limpiar y normalizar regiones.
-- Calcular diferencias y uniones.
-- Crear huecos.
-- Aplicar offsets.
-- Preparar contornos para relleno.
-- Detectar y gestionar intersecciones.
+La reducción de colores debe estar activa para vectorizar (paleta controlada); el dithering sigue desactivado por defecto. El mapa de etiquetas compara RGB exacto con la paleta y trata alfa 0 y alfa bajo el umbral configurable como `OUTSIDE`; nunca mezcla colores.
 
-No eliminar automáticamente todas las superposiciones: algunas son intencionales en digitalización. Las reglas deberán depender del tipo de objeto, secuencia y estrategia de cobertura.
+La limpieza de componentes pequeños se expresa en dimensiones físicas: el documento calcula áreas en mm² y advierte por debajo de 0,8 mm² (hipótesis de investigación) sin eliminar automáticamente. Los filtros configurables y la eliminación manual reversible quedan como evolución.
 
-### 8.3 Cuantización y limpieza
-
-La reducción de colores debe producir regiones suficientemente estables para vectorizar. El dithering suele crear variación local y puede generar muchas regiones pequeñas; por defecto se desactiva para una salida orientada a bordado.
-
-La limpieza de componentes pequeños debe tener un umbral expresado en dimensiones físicas después de asignar escala, no solo en píxeles.
+El documento vectorial propio (esquema v1) es la fuente de verdad: transformación píxel→mm, paleta, regiones, componentes, huecos, nodos, límites con identidad compartida, estadísticas, advertencias y validación raster de ida y vuelta (IoU por color, cobertura, píxeles distintos, componentes y huecos esperados frente a vectoriales).
 
 ---
 
@@ -917,7 +903,7 @@ No documentar como implementada una funcionalidad que solo esté planificada.
 - No hay selección de máquina en el paso de bastidor.
 - Favoritos se muestran primero y persisten localmente.
 - Imagen original inmutable y pipeline no destructivo.
-- Orden del flujo en Fase 1.1: Imagen → Procesamiento → Bastidor.
+- Orden del flujo en Fase 1.4: Imagen → Procesamiento → Bastidor → Vectorización.
 - Máscara editable en Rust con estados sin corrección / borrar / restaurar e historial por deltas de píxeles; las ediciones sobreviven a cambios de ajustes y no se persisten todavía entre sesiones.
 - Selección de región por semilla y tolerancia sobre la imagen base visible, con conectividad 4 y sin atravesar píxeles transparentes.
 - Visor con zoom/pan solo visual (100–800 % del encuadre ajustado) y coordenadas normalizadas para muestreo, selección y pincel.
@@ -925,7 +911,11 @@ No documentar como implementada una funcionalidad que solo esté planificada.
 - Herramienta Lazo temporal en frontend para seleccionar un polígono libre; la eliminación múltiple de colores y la unión dirigida se ejecutan por acción explícita y se guardan como operaciones semánticas compactas (polígono + RGBA exactos) en el historial compartido, como un único paso atómico por acción, nunca como copia RGBA.
 - El resultado cuantizado base se mantiene separado y cacheado por ajustes/versión de máscara; las operaciones locales de color se reaplican en orden cronológico cuando se regenera la base, exigiendo colores exactos en la paleta base para las uniones. La paleta final se recalcula con recuentos reales por color.
 - El indicador de procesamiento se deriva del estado real de la solicitud vigente (`isProcessing` y control de peticiones obsoletas), sin estados duplicados; la animación se desactiva con `prefers-reduced-motion`.
-- Primera etapa (Fase 1.2) termina en procesamiento con lazo y elección de bastidor; vectorización y PES son fases posteriores.
+- Vectorización (Fase 1.4) con VTracer 1.0 como biblioteca (Cutout + Spline, frontend categórico exacto) y documento vectorial propio en milímetros; validación con Clipper2 y comparación raster de ida y vuelta.
+- Los límites geométricos tienen identidad única y se comparten entre regiones adyacentes en sentidos opuestos; editar un nodo o una manija actualiza todas las regiones que lo usan.
+- El documento vectorial y su historial viven en memoria de la sesión; si cambia el raster o el diseño, el documento se marca obsoleto y se bloquea su edición hasta volver a vectorizar.
+- Los componentes pequeños se advierten (0,8 mm² como hipótesis) y nunca se eliminan automáticamente.
+- Digitalización de puntadas, simulación y PES son fases posteriores.
 
 ### Pendientes que no deben resolverse inventando datos
 
@@ -933,7 +923,9 @@ No documentar como implementada una funcionalidad que solo esté planificada.
 - Confirmar compatibilidad de cualquier bastidor/accesorio pequeño con BP1430L antes de etiquetarlo como compatible.
 - Confirmar perfiles de color y orientación EXIF de formatos de imagen en la implementación.
 - Probar métodos de limpieza de ruido que preserven bordes de logos y texto.
-- Definir umbrales de eliminación de componentes pequeños después de vectorizar.
+- Validar físicamente (no solo geométricamente) el umbral de 0,8 mm² para componentes pequeños antes de convertir la advertencia en eliminación automática o en regla de digitalización.
+- Ajustar `corner_threshold`, `length_threshold`, `splice_threshold` y `simplify` con logotipos reales del usuario y registrar los valores elegidos.
+- Definir la política de cancelación de una vectorización en curso y la persistencia del documento vectorial con el proyecto.
 - Conseguir y documentar muestras PES/PEC autorizadas de ambas máquinas.
 - Validar en detalle la estructura PES 4.0 y los campos adicionales del encabezado.
 - Diseñar el modelo intermedio de objetos/puntadas antes de implementar Satin/Tatami.

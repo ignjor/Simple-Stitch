@@ -12,13 +12,13 @@ fn ignores_stale_preview_updates() {
     let source_id = store.create(sample_image(), vec![1, 2, 3]);
 
     let newer = store
-        .apply_result(&source_id, 5, vec![9])
+        .apply_result(&source_id, 5, vec![9], None)
         .expect("origen existe");
     assert!(newer.applied);
     assert_eq!(newer.revision, 1);
 
     let stale = store
-        .apply_result(&source_id, 4, vec![0])
+        .apply_result(&source_id, 4, vec![0], None)
         .expect("origen existe");
     assert!(!stale.applied);
     assert_eq!(stale.revision, 1);
@@ -33,7 +33,7 @@ fn ignores_stale_preview_updates() {
 fn original_preview_stays_immutable_after_result_updates() {
     let store = ImageStore::new();
     let source_id = store.create(sample_image(), vec![1, 2, 3]);
-    let _ = store.apply_result(&source_id, 1, vec![7, 7]);
+    let _ = store.apply_result(&source_id, 1, vec![7, 7], None);
     let original_preview = store
         .preview(&source_id, PreviewVariant::Original)
         .expect("preview original");

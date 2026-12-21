@@ -1,5 +1,5 @@
 import { Link, Navigate } from "react-router";
-import { ArrowLeft, Star } from "lucide-react";
+import { ArrowLeft, ArrowRight, Star } from "lucide-react";
 
 import { HOOP_PRESETS, findHoopPreset, sortHoopPresets } from "../../domain/hoops";
 import { buildPreviewUrl } from "../../services/previewUrl";
@@ -63,6 +63,22 @@ export default function HoopStepPage() {
             <ArrowLeft size={15} aria-hidden="true" />
             Volver al procesamiento
           </Link>
+          {selectedHoop && designSize ? (
+            <Link to="/nuevo-proyecto/vectorizacion" className="btn btn--primary">
+              Continuar a vectorización
+              <ArrowRight size={15} aria-hidden="true" />
+            </Link>
+          ) : (
+            <button
+              type="button"
+              className="btn btn--primary"
+              disabled
+              title="Selecciona un bastidor y define el tamaño del diseño"
+            >
+              Continuar a vectorización
+              <ArrowRight size={15} aria-hidden="true" />
+            </button>
+          )}
         </div>
       </header>
 

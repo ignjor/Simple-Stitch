@@ -7,16 +7,18 @@
 # Simple Stitch 
 
 
-Aplicación de escritorio local para Windows 10/11 que prepara imágenes destinadas a bordado en máquinas Brother **Innov-is PE460L** y **BP1430L**. Esta entrega cubre la ventana de inicio, la creación de un proyecto mediante importación de imagen, el procesamiento no destructivo de la imagen (incluida la eliminación múltiple y la unión de colores con lazo) y la selección de un área de bastidor con favoritos persistentes.
+Aplicación de escritorio local para Windows 10/11 que prepara imágenes destinadas a bordado en máquinas Brother. Esta entrega cubre la ventana de inicio, la creación de un proyecto mediante importación de imagen, el procesamiento no destructivo de la imagen (incluida la eliminación múltiple y la unión de colores con lazo), la selección de un área de bastidor con favoritos persistentes y la **vectorización** del resultado procesado en un documento editable por regiones, componentes y nodos.
 
-> **Fuente de verdad del producto y la arquitectura:** [`DATA/DATA.md`](DATA/DATA.md). Este README describe exactamente lo implementado en la Fase 1.2 y distingue lo planificado.
+El objetivo es un sistema con funciones profesionales y potentes, sin dejar de ser simple y facil de usar para cualquier persona. 
+
+> **Fuente de verdad del producto y la arquitectura:** [`DATA/DATA.md`](DATA/DATA.md). Este README describe exactamente lo implementado en la Fase 1.4 y distingue lo planificado.
 
 ## Estado actual
 
-### Implementado (Fase 1.2)
+### Implementado (Fase 1.4)
 
 - Ventana Tauri 2 de una sola ventana con shell propio (sidebar Simple Stitch, Inicio y Nuevo proyecto).
-- Rutas internas con React Router (`HashRouter`): `/`, `/nuevo-proyecto/imagen`, `/nuevo-proyecto/procesamiento`, `/nuevo-proyecto/bastidor`. La antigua ruta de preparación no existe.
+- Rutas internas con React Router (`HashRouter`): `/`, `/nuevo-proyecto/imagen`, `/nuevo-proyecto/procesamiento`, `/nuevo-proyecto/bastidor`, `/nuevo-proyecto/vectorizacion`. La antigua ruta de preparación no existe.
 - Importación mediante diálogo nativo de Tauri: PNG, JPG/JPEG y WebP estático; validación de extensión, formato real por contenido, tamaño, dimensiones y decodificación en Rust.
 - Metadatos de la imagen: nombre, tipo detectado, dimensiones en píxeles, tamaño y detección de canal alfa/transparencia.
 - Procesamiento real en Rust sobre una copia derivada con original inmutable:
@@ -34,14 +36,21 @@ Aplicación de escritorio local para Windows 10/11 que prepara imágenes destina
 - Favoritos persistentes en `localStorage`, siempre mostrados primero; el resto conserva orden estable.
 - Colocación inicial proporcional y centrada dentro del área útil; edición de ancho o alto final conservando proporción; aviso si el diseño supera el área.
 - Notificaciones Sonner para importación, muestreo y avisos; errores de procesamiento inline con reintento.
+- **Vectorización (Fase 1.4):**
+  - nueva etapa `/nuevo-proyecto/vectorizacion`, disponible tras elegir bastidor y dimensiones finales, sin volver a importar la imagen ni generar archivos intermedios;
+  - motor Rust propio que toma el resultado final en memoria de `ImageStore` a resolución completa (fondo exterior, máscara, ajustes, ruido, bordes, cuantización y operaciones de color por lazo) y construye un mapa de etiquetas exacto por color con política explícita de alfa;
+  - integración de `vtracer` 1.0 como biblioteca (Cutout sin costuras + Spline, paleta automática desactivada, `color_precision = 8`, `layer_difference = 0`, `filter_speckle = 0`) mediante un `Frontend` categórico propio que alimenta el label map exacto sin reclustering ni cuantización adicional;
+  - documento vectorial tipado y versionado en milímetros del diseño: paleta, regiones por color, componentes conectados, contornos exteriores y huecos, nodos de anclaje, límites con identidad propia (los límites compartidos los referencian ambas regiones en sentidos opuestos) y transformación explícita píxel → mm con posición dentro del bastidor;
+  - validación topológica con `clipper2-rust` 2.0.4 (unidades enteras a 1.000.000/mm, unión para detectar autointersecciones, áreas firmadas, contención de huecos) y comparación de ida y vuelta re-rasterizando el documento a la resolución original (IoU y cobertura por color, píxeles distintos, componentes y huecos esperados frente a vectoriales);
+  - editor SVG nativo con zoom/pan, ajuste a ventana, escala en milímetros, comparación raster/vector (solo raster, solo vector o superpuesto con opacidad), selección de regiones y componentes, reasignación de color de la paleta sin tocar geometría, eliminación manual de componentes, edición de nodos y manijas Bézier con previsualización provisional y confirmación atómica, conversión esquina ↔ curva suave, deshacer/rehacer propio del documento y detección de documentos obsoletos cuando cambia el raster o el diseño;
+  - advertencias de calidad (componentes pequeños por debajo de 0,8 mm² sin eliminación automática, problemas topológicos, transparencia parcial y desviación raster) con estadísticas reales por color, región y componente.
 - Pruebas unitarias de Rust y de frontend, y documentación del sistema visual con Impeccable.
 
 ### Planificado (no implementado)
 
-- Vectorización (VTracer), edición de contornos/regiones vectoriales y operaciones booleanas.
-- Generación de puntadas (Tatami, Satin, underlay, pull compensation, secuenciación) y simulación de bordado.
-- Lectura/escritura PES/PEC y exportación PES 4.0.
-- Persistencia de proyectos (incluida la máscara de edición) y sección de proyectos recientes (hoy es un empty state honesto).
+- Digitalización de puntadas (Tatami, Satin, underlay, pull compensation, secuenciación), simulación de bordado y exportación PES 4.0.
+- Operaciones booleanas de edición avanzada, simplificación manual de regiones y reparación geométrica guiada (la validación ya detecta los problemas y los límites compartidos se editan de forma coherente).
+- Persistencia de proyectos (incluida la máscara, las operaciones de color y el documento vectorial) y sección de proyectos recientes (hoy es un empty state honesto).
 - Segmentación semántica de fondos complejos (fotografías, cabello).
 
 ## Stack técnico
@@ -55,7 +64,7 @@ Aplicación de escritorio local para Windows 10/11 que prepara imágenes destina
 | Notificaciones | Sonner 2 (un único `Toaster` global) |
 | Iconos | Lucide React |
 | Diálogo de archivos | `@tauri-apps/plugin-dialog` |
-| Motor | Rust (edition 2024), `image` 0.25, `libimgquant` 3.0, `thiserror` 2 |
+| Motor | Rust (edition 2024), `image` 0.25, `libimgquant` 3.0, `vtracer` 1.0, `visioncortex` 0.9.3, `clipper2-rust` 2.0.4, `thiserror` 2 |
 | Pruebas | `cargo test` (Rust) + Vitest (frontend) |
 
 ## Requisitos de entorno (Windows)
@@ -87,15 +96,19 @@ cargo clippy --all-targets
 
 ```mermaid
 flowchart TD
-    UI[React UI<br/>pages + features] --> STORE[Zustand stores<br/>projectStore / hoopFavoritesStore]
+    UI[React UI<br/>pages + features] --> STORE[Zustand stores<br/>projectStore / vectorStore / hoopFavoritesStore]
     UI --> ROUTER[React Router<br/>HashRouter]
-    STORE --> SERVICES[Frontend services<br/>imageService / fileDialogService / previewUrl]
+    STORE --> SERVICES[Frontend services<br/>imageService / vectorService / fileDialogService / previewUrl]
     UI --> DIALOG[Tauri Dialog plugin<br/>selector nativo]
     SERVICES --> IPC[Tauri invoke]
-    IPC --> COMMANDS[Tauri commands<br/>inspect / process / sample / region / stroke / color deletion / undo / redo / release]
+    IPC --> COMMANDS[Tauri commands<br/>imagen + vectorización y edición vectorial]
     COMMANDS --> CORE[Rust image_processing<br/>módulos puros]
     CORE --> LIBS[image + libimgquant]
-    CORE --> STOREIMG[ImageStore en memoria<br/>original + máscara + historial + previews PNG]
+    CORE --> STOREIMG[ImageStore en memoria<br/>original + máscara + historial + resultado final a resolución completa + previews PNG]
+    COMMANDS --> VECTOR[Rust vector<br/>label map + VTracer + documento tipado + Clipper2]
+    VECTOR --> VLIBS[vtracer 1.0 + visioncortex + clipper2-rust]
+    VECTOR --> STOREVEC[VectorStore en memoria<br/>documento vigente + historial vectorial + label map de origen]
+    STOREIMG --> VECTOR
     STOREIMG --> PROTOCOL[Protocolo local stitch://<br/>previews en memoria]
     PROTOCOL --> UI
     COMMANDS --> DTOS[DTOs camelCase<br/>CommandErrorDto]
@@ -113,7 +126,14 @@ La interfaz nunca recibe buffers de imagen ni rutas de archivos para previsualiz
 | `src/components/AppShell.tsx` | Shell de aplicación: sidebar, navegación, estado del motor local, drawer en ventanas estrechas y `Outlet`. |
 | `src/components/SliderField.tsx` | Slider accesible reutilizable (etiqueta, valor visible, `aria-valuetext`). |
 | `src/features/home/HomePage.tsx` + `home.css` | Pantalla de inicio: acceso a nuevo proyecto, empty state honesto de proyectos recientes y explicación del alcance de la etapa. |
-| `src/features/new-project/NewProjectLayout.tsx`, `steps.ts`, `new-project.css` | Flujo progresivo de tres pasos (Imagen → Procesamiento → Bastidor) sin paso de máquina; rutas habilitadas según estado. |
+| `src/features/new-project/NewProjectLayout.tsx`, `steps.ts`, `new-project.css` | Flujo progresivo de cuatro pasos (Imagen → Procesamiento → Bastidor → Vectorización) sin paso de máquina; rutas habilitadas según estado (la vectorización exige bastidor y tamaño de diseño). |
+| `src/features/vectorization/VectorizationStepPage.tsx` | Contenedor del paso Vectorización: conecta `projectStore`/`vectorStore`, aplica guardas, calcula obsolescencia por raster o diseño y delega las operaciones vectoriales en Rust. |
+| `src/features/vectorization/VectorizationView.tsx` | Vista presentacional de la etapa: cabecera, avisos de obsolescencia/error, visor, modos de comparación, opacidad del raster, indicador «Vectorizando imagen…» y panel de entrada con umbral de alfa. |
+| `src/features/vectorization/VectorStage.tsx` + `VectorEditorOverlay.tsx` | Visor SVG nativo: componentes desde límites tipados en mm, encuadre/zoom/pan con `viewport.ts`, superposición raster de la misma revisión, escala en milímetros, selección y arrastre provisional de nodos y controles Bézier con confirmación al soltar. |
+| `src/features/vectorization/VectorPanel.tsx` | Panel de propiedades: paleta con reasignación y recuentos, datos de la región seleccionada, acción de eliminar componente, edición de tipo de nodo, estadísticas reales, comparación raster y advertencias. |
+| `src/domain/vectorDocument.ts` | Dominio puro del documento vectorial: índices, construcción del atributo `d` desde límites y contornos, inversión de curvas compartidas, geometría provisional de nodos/manijas, descripción de componentes y mapeo escenario ↔ milímetros. |
+| `src/stores/vectorStore.ts` | Estado no persistido de la vectorización: documento, obsolescencia, historial vectorial, selección, petición vigente y descarte de respuestas/errores obsoletos; bloquea ediciones si el raster o el diseño cambiaron. |
+| `src/services/vectorService.ts`, `src/types/vector.ts` | Invocaciones tipadas a los comandos de vectorización/edición y contratos TypeScript del documento y sus operaciones. |
 | `src/features/image-import/ImportStepPage.tsx` + `import.css` | Selección nativa, cancelación normal, estados de análisis/error, metadatos y vista previa del original. |
 | `src/features/hoop-selection/HoopStepPage.tsx`, `HoopPreview.tsx`, `DimensionField.tsx`, `hoop.css` | Catálogo con favoritos, vista proporcional del área útil, ajuste ancho/alto con proporción y aviso de desbordamiento. |
 | `src/features/image-processing/ProcessingStepPage.tsx` | Editor de procesamiento: cabecera, herramientas (Mover, Región, Lazo, Goma, Restaurar), tamaño de pincel, limpiar lazo, deshacer/rehacer, pestañas de ajustes, estado del panel Color (modo eliminar/unir, selección múltiple y lazo activo), acciones explícitas de eliminación y unión en selección, muestreo de color y acciones de reinicio. |
@@ -142,7 +162,7 @@ La interfaz nunca recibe buffers de imagen ni rutas de archivos para previsualiz
 
 | Archivo | Responsabilidad |
 |---|---|
-| `src-tauri/src/lib.rs` | Registra `ImageStore`, plugins de diálogo/opener, protocolo local `stitch` y los diez comandos Tauri. |
+| `src-tauri/src/lib.rs` | Registra `ImageStore`, `VectorStore`, plugins de diálogo/opener, protocolo local `stitch` y los comandos de imagen y de vectorización. |
 | `src-tauri/src/commands/image_commands.rs` | Adaptadores asíncronos finos: validan/delegan en el motor, registran metadatos técnicos (formato, dimensiones, duración, píxeles cambiados, códigos de error; nunca contenido de imagen ni rutas) y devuelven DTOs. Incluye `delete_colors_in_selection` y `merge_colors_in_selection`. |
 | `src-tauri/src/commands/preview_protocol.rs` | Sirve únicamente previews PNG en memoria para `/preview/{sourceId}/{original|result}` con `Cache-Control: no-store`; no acepta rutas del sistema de archivos. |
 | `src-tauri/src/models/image_dto.rs`, `error_dto.rs` | DTOs serializables en `camelCase` (incluidos `EditResultDto` y `NormalizedPointDto`) y error estructurado `{ code, message }`. |
@@ -161,8 +181,19 @@ La interfaz nunca recibe buffers de imagen ni rutas de archivos para previsualiz
 | `src-tauri/src/image_processing/pipeline.rs` | Contrato `ImageProcessingSettings`, validación de rangos, imagen base (fondo exterior + máscara), `QuantizedBase` separado, aplicación cronológica de operaciones locales de color con guarda de paleta base y paleta final con recuentos. |
 | `src-tauri/src/image_processing/session.rs` | `ImageStore`: original inmutable, máscara e historial por imagen, base cuantizada cacheada por ajustes/versión de máscara, operaciones atómicas de eliminación múltiple y unión, previews en memoria y rechazo de actualizaciones con `requestId` obsoleto. |
 | `src-tauri/src/image_processing/{color_removal,pipeline,session}_tests.rs` | Módulos de pruebas Rust separados de la implementación para mantener cada archivo por debajo del límite ordinario de tamaño. |
+| `src-tauri/src/vector/label_map.rs` | Mapa de etiquetas categórico a resolución completa: coincidencia RGB exacta con la paleta, alfa 0 y umbral de alfa como `OUTSIDE`, informe de transparencia parcial y recuento de componentes/huecos por etiqueta. |
+| `src-tauri/src/vector/exact_frontend.rs` | `Frontend` público de VTracer que entrega el label map exacto por colores (sin reclustering ni cuantización), configuración del pipeline (Cutout + Spline/Polygon/Pixel, `color_precision = 8`, `layer_difference = 0`, `filter_speckle = 0`, sin optimizadores) y validación de opciones. |
+| `src-tauri/src/vector/build.rs` | Conversión de la salida de VTracer al documento propio: átomos línea/Bézier en mm, nodos únicos, límites con identidad y usos, detección de límites compartidos y clasificación esquina/curva suave. |
+| `src-tauri/src/vector/model.rs` | Modelo tipado y serializable del documento: transformación píxel→mm, colores, nodos, límites, contornos, componentes, regiones, estadísticas, advertencias y validación raster. |
+| `src-tauri/src/vector/geometry.rs` | Aplanado adaptativo de Bézier con tolerancia física, áreas firmadas, límites, conversión validada a unidades enteras de Clipper2 (1.000.000/mm), unión, simplificación y punto en polígono. |
+| `src-tauri/src/vector/document.rs` | Reconstrucción de estado derivado: resolución de contornos, detección de huecos y anidamiento, validación de cierre/degeneración/autointersección/límites/huecos, regiones, paleta, estadísticas y advertencias. |
+| `src-tauri/src/vector/raster_compare.rs` | Validación de ida y vuelta: re-rasterización del documento por barrido con regla nonzero a la resolución original y comparación por color (IoU, cobertura, componentes y huecos). |
+| `src-tauri/src/vector/edit.rs` | Operaciones vectoriales atómicas (`deleteComponent`, `assignColor`, `moveNode`, `moveControl`, `setNodeType`), validaciones, deltas de inversión e historial propio de deshacer/rehacer. |
+| `src-tauri/src/vector/store.rs` | `VectorStore` en memoria: documento autoritativo por origen, historial vectorial, label map de origen, descarte de peticiones obsoletas y rechazo de ediciones con revisión raster distinta. |
+| `src-tauri/src/vector/vectorize.rs` | Punto de entrada del motor: label map → pipeline VTracer → documento validado + comparación raster; resumen de transparencia para la UI. |
+| `src-tauri/src/commands/vector_commands.rs`, `src-tauri/src/models/vector_dto.rs` | Comandos `inspect_vector_input`, `vectorize_image`, `get_vector_document`, `apply_vector_edit`, `undo_vector_edit`, `redo_vector_edit`, `release_vector_document` y DTOs de parámetros/envoltura. |
 
-## Flujo de la Fase 1.2
+## Flujo de la Fase 1.4
 
 ```mermaid
 flowchart TD
@@ -174,11 +205,14 @@ flowchart TD
     D -->|Válido| E[Metadatos + preview original en memoria]
     E --> F[Procesar imagen]
     F --> G[Fondo exterior, regiones, goma, restauración, color, tono y detalle]
-    G --> H[Máscara editable + historial + previews en Rust]
+    G --> H[Máscara editable + historial + resultado final a resolución completa en Rust]
     H --> I[Zoom, pan y comparación Original / Resultado]
-    I --> J[Elegir área de bastidor]
+    I --> J[Elegir área de bastidor y tamaño del diseño]
     J --> K[Ajuste proporcional y aviso de desbordamiento]
-    K --> L[Ajustes y ediciones conservados durante la sesión]
+    K --> L[Vectorizar resultado en memoria]
+    L --> M[Documento vectorial validado en milímetros + comparación raster]
+    M --> N[Seleccionar, recolorear, editar nodos y eliminar componentes con undo/redo]
+    N --> O[Ajustes, ediciones raster y documento vectorial conservados durante la sesión]
 ```
 
 ## Comunicación React ↔ Tauri ↔ Rust
@@ -196,6 +230,12 @@ Comandos registrados (los argumentos viajan en `camelCase`; los structs usan `#[
 | `merge_colors_in_selection` | `{ sourceId, polygon, source, target, settings }` | `EditResultDto` | Convierte los píxeles del RGBA exacto `source` en el RGBA exacto `target` solo dentro del polígono, sobre el resultado cuantizado y como un único paso semántico; ambos colores deben existir exactamente en la paleta base. Devuelve `changedPixels` (0 sin coincidencias o si falta algún color en la paleta base) y `canUndo`/`canRedo`. |
 | `undo_edit` / `redo_edit` | `{ sourceId }` | `EditResultDto` | Deshace o rehace cronológicamente la última operación del historial compartido (máscara, eliminación múltiple o unión de color). `EditResultDto` incluye `changedPixels`, `canUndo`, `canRedo`. |
 | `release_image` | `{ sourceId }` | — | Libera la memoria de una imagen (original, máscara, historial y previews) al reemplazarla o quitarla. |
+| `inspect_vector_input` | `{ sourceId }` | `VectorInputInfoDto` | Indica si el resultado procesado está listo (paleta controlada, dimensiones, revisión raster), bloqueos legibles y recuento de píxeles semitransparentes/transparentes para el umbral de alfa. |
+| `vectorize_image` | `{ sourceId, params, requestId }` | `VectorizeResultDto` | Vectoriza el resultado final en memoria a resolución completa con `params` (umbral de alfa, bastidor, dimensiones físicas del diseño); descarta respuestas antiguas (`applied = false`) y devuelve el documento + estado. |
+| `get_vector_document` | `{ sourceId }` | `VectorEnvelopeDto` | Documento vigente, revisión raster actual, `stale`, `canUndo` y `canRedo`. |
+| `apply_vector_edit` | `{ sourceId, operation }` | `VectorEditResultDto` | Aplica una operación atómica validada (`deleteComponent`, `assignColor`, `moveNode`, `moveControl`, `setNodeType`); rechaza con `vector_stale` si la revisión raster cambió. |
+| `undo_vector_edit` / `redo_vector_edit` | `{ sourceId }` | `VectorEditResultDto` | Historial vectorial propio e independiente del raster. |
+| `release_vector_document` | `{ sourceId }` | — | Libera el documento vectorial y el mapa de etiquetas de origen. |
 
 Los comandos son `async` para que el trabajo pesado no bloquee el hilo principal de la ventana.
 
@@ -252,6 +292,46 @@ Estados de la UI: los sliders actualizan el estado inmediatamente y `usePreviewR
 - Se controla con el estado real `isProcessing` de `projectStore`, activado al comenzar cada solicitud de `usePreviewRunner` y desactivado al aplicarse la respuesta vigente o al producirse un error. Las respuestas o errores obsoletos no modifican el indicador de una solicitud más reciente; al importar otra imagen o limpiar el proyecto el estado se reinicia.
 - La animación se desactiva con `prefers-reduced-motion: reduce`. El pequeño texto «Procesando…» de la barra superior se retiró para no duplicar indicadores; esa zona muestra solo dimensiones y transparencia cuando existe vista previa.
 
+## Vectorización y documento vectorial (Fase 1.4)
+
+### Entrada y mapa de etiquetas
+
+- La entrada es el resultado final que `ImageStore` conserva en memoria a resolución completa después de fondo exterior, máscara, ajustes tonales, ruido, bordes, cuantización y operaciones de color por lazo. No se relee el archivo, no se usa la preview de 1024 px ni se reconstruye nada desde el frontend.
+- `label_map.rs` asigna cada píxel a una etiqueta de color con **coincidencia RGB exacta** contra la paleta visible del procesamiento; nunca usa distancias perceptuales ni vuelve a cuantizar. Un píxel visible con un RGB fuera de la paleta es un error explícito (`unmapped_color`).
+- La transparencia no es un color: alfa 0 y alfa inferior al umbral configurable (1–255, 128 por defecto) son `OUTSIDE`; no generan regiones ni rellenos artificiales. El umbral solo decide la inclusión geométrica y nunca mezcla colores. La UI muestra cuántos píxeles semitransparentes hay antes de vectorizar y avisa tras vectorizar con el umbral aplicado.
+- Si la reducción de colores está desactivada no hay paleta controlada: `inspect_vector_input` y `vectorize_image` lo indican y la UI pide volver a Procesamiento en lugar de cuantizar en silencio.
+
+### VTracer 1.0 (biblioteca, sin proceso externo)
+
+- Se usa `vtracer` 1.0.0 como biblioteca dentro del proceso Rust. El modo principal es `Clustering::ColorCluster` + `Hierarchical::Cutout` (mosaico sin costuras: cada frontera compartida se ajusta una sola vez y ambas caras la referencian) + `FitMode::Spline`, con `color_precision = 8`, `layer_difference = 0`, `filter_speckle = 0`, `max_colors = None` y paleta automática vacía; los optimizadores de VTracer se desactivan para no redondear ni reescribir la geometría.
+- Para garantizar etiquetas y colores exactos se implementa un `Frontend` categórico propio (`exact_frontend.rs`) con la interfaz pública de VTracer: una capa por color visible con su máscara exacta y su RGB real. Los fitters de color de VTracer se sustituyen por `Identity`.
+- Ajustes iniciales de curvas: `corner_threshold = 60°`, `length_threshold = 4 px`, `splice_threshold = 45°`, `max_iterations = 10`, `simplify = 1.5 px` (desactivable con `0`). Los umbrales de simplificación están en píxeles de la imagen; no son tolerancias físicas.
+- La salida de VTracer se valida: cualquier color ajeno a la paleta se rechaza en lugar de aceptarse en silencio.
+
+### Modelo y geometría
+
+- El documento (`VectorDocument`, esquema v1) es la fuente de verdad y no el SVG: paleta con RGB exacto, regiones por color, componentes conectados, contornos con orientación y huecos, nodos de anclaje con tipo esquina/curva suave, límites con identidad propia y usos por componente/contorno, transformación píxel → mm del diseño (`scale_x`, `scale_y` a partir de las dimensiones reales elegidas en Bastidor, posición centrada en el bastidor, tolerancia de aplanado) y estadísticas/validación.
+- Cada segmento entre nodos es un límite único. Si dos regiones comparten una frontera, ambas referencian el mismo límite con orientaciones opuestas: editar un nodo o una manija actualiza ambas geometrías en la misma operación. Los segmentos sin longitud y las curvas reversibles se tratan de forma exacta (invertir un cúbico intercambia sus controles).
+- La geometría se guarda en milímetros locales del diseño; las coordenadas de imagen en píxeles solo viven en la transformación. Las áreas y distancias expuestas a la UI están en mm y mm².
+- `clipper2-rust` 2.0.4 se usa para validar y operar: conversión enterada a 1.000.000 unidades/mm con comprobación de finitud, rango y desbordamiento; unión de los anillos de un componente para detectar autointersecciones comparando el área firmada resultante con el área neta; detección de contención de huecos y de anidamiento entre componentes; simplificación disponible sobre polígonos con presupuesto físico. No se une indiscriminadamente un mismo color: las islas siguen siendo componentes separados.
+- El aplanado de Bézier es adaptativo y determinista (De Casteljau), conserva extremos y usa `min(0,05 mm, 0,25 px proyectados a mm)` como tolerancia física.
+
+### Validación de calidad
+
+- Tras vectorizar y tras cada edición se recalcula: cierre de contornos, valores finitos, área no nula, límites dentro del diseño, huecos dentro del contorno exterior, autointersecciones, regiones, paleta, estadísticas y advertencias.
+- La validación de ida y vuelta re-rasteriza el documento a la resolución original mediante barrido con regla `nonzero` y lo compara por color con el mapa de etiquetas: IoU, diferencia de cobertura, píxeles distintos, componentes esperados (8-conexión) frente a vectoriales y huecos esperados (fondo encerrado) frente a vectoriales. En modo `Pixel` la correspondencia es exacta; en `Spline` se admiten y reportan desviaciones controladas.
+- Los componentes por debajo de 0,8 mm² se marcan como aviso (hipótesis de investigación), nunca se eliminan automáticamente. También se advierte sobre problemas topológicos, transparencia parcial y desviación raster.
+- Revisiones: cada documento registra `sourceId`, revisión raster, dimensiones raster, configuración del motor, bastidor y dimensiones físicas. Si el raster o el diseño cambian, el documento queda obsoleto: la UI lo indica, bloquea edición/comparación raster y pide volver a vectorizar; el backend rechaza ediciones con `vector_stale`.
+
+### Editor, edición e historial
+
+- Visor SVG nativo (sin Konva ni librerías gráficas): los componentes se dibujan desde los límites tipados; la comparación superpone la preview del raster de la **misma revisión** (solo raster, solo vector o superpuesto con opacidad). Zoom/pan reutilizan `viewport.ts` (100–800 %), con ajuste a ventana y barra de escala en milímetros.
+- Selección de componentes por clic; panel con color, área mm², tamaño mm, nodos, huecos, límites compartidos y estado. Reasignar color cambia solo la asignación de hilo; eliminar componente es explícito y no afecta a otros componentes del mismo color.
+- Edición de nodos: activar «Editar nodos» con un componente seleccionado muestra solo sus nodos (rombo = esquina, círculo = curva suave) y manijas Bézier. Arrastrar es provisional en el frontend (sin llamadas por movimiento); al soltar se envía una única operación atómica a Rust. `Esc` cancela el arrastre. Se puede convertir un nodo entre esquina y curva suave; mover un nodo traslada sus manijas adyacentes; mover una manija de un límite compartido actualiza ambas regiones.
+- Ediciones inválidas (fuera del diseño, nodo no finito, segmento sin longitud, color inexistente, tipo repetido) se rechazan sin modificar el documento ni el historial. Las manijas pueden sobresalir ligeramente del área (overshoot normal del ajuste de curvas), con un margen acotado.
+- Historial vectorial propio (`VectorHistory`) independiente del historial raster: deshacer/rehacer deterministas con deltas de inversión (posición y controles previos, instantánea mínima del componente eliminado). Regresar a Procesamiento conserva el historial raster y las operaciones vectoriales no lo destruyen.
+- La petición de vectorización es explícita y asíncrona con `requestId` creciente; el backend descarta resultados antiguos y el frontend ignora respuestas/errores obsoletos. No hay porcentajes de progreso ni paralelismo Rayon.
+
 ## Catálogo de bastidores
 
 El catálogo vive en `src/domain/hoops.ts` (fuera de los componentes visuales) y representa **áreas de bordado utilizables**, no dimensiones exteriores del bastidor. La compatibilidad se muestra como metadato; el flujo nunca pide seleccionar una máquina.
@@ -280,8 +360,11 @@ El catálogo vive en `src/domain/hoops.ts` (fuera de los componentes visuales) y
 - `image` 0.25.10 con `default-features = false` y features `png`, `jpeg`, `webp` (MSRV 1.88): decodificación, buffers RGBA8, reescalado y codificación PNG de previews.
 - `libimgquant` 3.0.0 con `default-features = false` (MSRV 1.85): cuantización RGBA con alfa; desactivar `threads` evita incorporar `rayon`.
 - `thiserror` 2.0: errores tipados del motor.
+- `vtracer` 1.0.0 (MIT OR Apache-2.0): motor de vectorización usado como biblioteca (Cutout + Spline, frontend categórico propio, color fitters/optimizadores sustituidos). Trae `visioncortex` 0.9.3 y `flo_curves` como dependencias transitivas.
+- `visioncortex` 0.9.3 declarada de forma explícita y fijada a la misma versión transitiva de VTracer: se necesita su `BinaryImage` para construir `RegionMask` en el frontend categórico.
+- `clipper2-rust` 2.0.4 (BSL-1.0, MSRV 1.77): validación geométrica con enteros de 64 bits, unión/área firmada, contención, PolyTree disponible y simplificación con presupuesto físico.
 
-No se añadieron `palette` (se usa una distancia RGB ponderada determinista y suficiente para la tolerancia de fondo), `fast_image_resize` (no se midió cuello de botella en previews), `tracing` (no hay pipeline de suscriptor; se registran metadatos técnicos y códigos de error por `stderr` sin contenido de imagen) ni `vtracer`, `clipper2-rust`, `rayon` o crates de bordado (fuera de alcance).
+No se añadieron `palette` (se usa una distancia RGB ponderada determinista y suficiente para la tolerancia de fondo), `fast_image_resize` (no se midió cuello de botella en previews), `tracing` (no hay pipeline de suscriptor; se registran metadatos técnicos y códigos de error por `stderr` sin contenido de imagen), `rayon` (no se demostró necesidad de paralelismo) ni crates de bordado (fuera de alcance). No se usa `vtracer-cli` ni procesos externos.
 
 ## Pruebas y criterios de calidad
 
@@ -289,19 +372,23 @@ Resultados obtenidos en este entorno:
 
 | Comando | Resultado |
 |---|---|
-| `cd src-tauri && cargo test --lib` | **107 pruebas superadas**, 0 fallos. |
+| `cd src-tauri && cargo test --lib` | **145 pruebas superadas**, 0 fallos (107 previas + 38 de vectorización). |
 | `cd src-tauri && cargo fmt --check` | Código formateado (sin diferencias). |
 | `cd src-tauri && cargo clippy --all-targets` | Sin advertencias. |
-| `npm test` | **71 pruebas superadas** en 14 archivos (Vitest). |
+| `npm test` | **106 pruebas superadas** en 18 archivos (Vitest). |
 | `npm run typecheck` | Sin errores de TypeScript. |
 | `npm run build` | `tsc && vite build` correcto. |
-| `impeccable.cmd detect src` | Resultado registrado al cierre de la fase (ver sección Impeccable). |
+| `impeccable.cmd detect src/features/vectorization` | 0 anti-patrones tras corregir dos avisos de tokens (ver sección Impeccable). |
 
 Cobertura de pruebas Rust (fixtures sintéticos, sin depender de archivos externos): decodificación PNG/JPEG/WebP con dimensiones y alfa; rechazo de bytes inválidos, extensión no admitida, contenido que no coincide con la extensión y desbordamiento de dimensiones/píxeles; original sin mutación; ajustes neutros idénticos; reinicio equivalente al original; eliminación de fondo conectado a bordes; conservación de zonas interiores desconectadas; tolerancia; muestreo de color; letras O, A, B y R con fondo exterior e interiores seleccionados por separado (incluida la acumulación de dos huecos de B y deshacer/rehacer); logotipos planos de dos y tres colores sobre fondo blanco y de color; tolerancias que no atraviesan el contorno oscuro y respetan antialias; regiones transparentes que no sirven de puente; goma y restauración recuperando exactamente los píxeles y el alfa originales; restauración tras eliminación exterior de un píxel semitransparente; correcciones que sobreviven a cambios de color, tono y detalle; trazos unitarios, segmentos sin huecos, validación y determinismo; historial cronológico compartido por deltas y operaciones semánticas, con descarte de rama de rehacer; selección sobre exterior ya transparente sin añadir historial; brillo/contraste/saturación; ruido que elimina motas sin destruir bloques; nitidez con alfa intacto; cuantización con máximo de colores, paleta y recuento iguales a los colores reales del resultado; preview con vecino más cercano sin colores ajenos a la paleta y con transparencia conservada; **eliminación selectiva de color**: color dentro/fuera del polígono, varios colores dentro, letras y dibujo separado con el mismo color, varias letras, polígonos rectangulares/triangulares/irregulares, centros de píxel sobre límites, píxeles transparentes o con otro alfa, colores parecidos que no se eliminan, operación sin coincidencias, eliminaciones sucesivas y sobre la misma selección, conteo con eliminaciones existentes, validación de polígono/color, reaplicación tras reprocesar con los mismos colores cuantizados, paleta/recuentos tras eliminar, caché de base invalidada por máscara y reutilizada por eliminaciones de color, cronología con goma, roundtrip PNG→cuantización→eliminación→preview real sin colores ajenos; determinismo del pipeline; rechazo de ajustes fuera de rango; actualización de preview con rechazo de peticiones obsoletas; **eliminación múltiple y unión de colores**: selección de varios colores en un mismo polígono, color igual fuera del lazo intacto, otros colores intactos, RGBA exacto, transparencia y recuentos de paleta, ausencia de coincidencias sin historial, deshacer/rehacer en un único paso atómico, unión dirigida e inversa, conservación del origen fuera del lazo, validación de colores iguales o inexistentes, guarda de la paleta base, reaplicación tras cambiar ajustes y reprocesar, cronología compartida con goma y restauración.
 
-Cobertura frontend: catálogo de bastidores y compatibilidad; orden de favoritos; persistencia y rehidratación de favoritos; pasos Imagen → Procesamiento → Bastidor sin selección de máquina y sin ruta antigua; geometría de encaje y desbordamiento; formato de mm/cm; selector nativo (selección y cancelación); estado del proyecto (selección de bastidor, reinicio, petición de preview, descarte de respuestas obsoletas, errores, selección de región con tolerancia activa, trazos agrupados, eliminación de color con polígono y RGBA exacto, ausencia de preview ante cero coincidencias, errores, deshacer/rehacer y limpieza de historial al importar); identidad de color exacta, búsqueda de la muestra vigente, recuentos actualizados y habilitación de la acción; lógica del lazo (inicio, distancia mínima, validez/cierre, sustitución y mapeo con zoom/pan); panel Color (muestras seleccionables, recuentos, referencia seleccionada, acción explícita y estados deshabilitados); visor (canvas de resultado, comparador con etiquetas/recorte/rango, controles de zoom y porcentaje, pistas de herramienta, pincel, superposición del lazo, vista pixelada al conservar paleta); geometría del visor (encaje, zoom anclado al cursor, límites de pan, mapeo puntero→imagen con zoom y desplazamiento, escala del pincel); URLs de preview; selección múltiple y deselección de muestras sin modificadores, depuración tras actualizar la paleta, limpieza de selección, roles origen/destino, intercambio de dirección, conservación del lazo en las transiciones del panel Color, habilitación de eliminar y unir, envío de una sola llamada con polígono y colores/origen/destino exactos, actualización de paleta y estados tras eliminar o unir, ausencia de preview ante cero coincidencias, ciclo de vida del indicador de procesamiento (visible durante la solicitud vigente, oculto en éxito y error, respuestas y errores obsoletos no lo desactivan), indicador bajo el canvas con icono `LoaderCircle` y texto «Procesando imagen…».
+Cobertura Rust añadida en Fase 1.4: mapa de etiquetas (coincidencia RGB exacta, exclusión de transparencia, umbral de alfa sin colores mezclados, rechazo de color ajeno, conservación de píxeles, componentes 8-conexos y huecos encerrados); geometría (aplanado Bézier con extremos preservados y refinamiento por tolerancia, determinismo, áreas firmadas, límites, unidades Clipper2 con validación y desbordamiento, unión de anillos, simplificación con error, punto en polígono); VTracer (modo Pixel con ida y vuelta exacta en letra O, Spline con color exacto y hueco conservado, círculo con curvas y nodos suaves, colores adyacentes con límites compartidos en sentidos opuestos y sin costuras en Spline, islas desconectadas del mismo color, isla de 1 px avisada sin eliminar, letra B con dos huecos, esquinas agudas en triángulo/A/M, transformación física a mm y posición en bastidor, transparencia exterior sin color de hilo, transparencia parcial con aviso y umbral, determinismo, validación de opciones); edición (reasignación de color con regiones y comparación actualizada, eliminar componente y restaurar, mover nodo compartido actualizando ambas regiones, mover control Bézier, alinear manijas al convertir en curva suave y volver a esquina, rechazo de ediciones inválidas sin tocar documento ni historial, deshacer/rehacer vacíos); almacén (aplicar petición más reciente y descartar obsoletas, editar solo con la misma revisión raster y `vector_stale`, undo/redo, liberación).
 
-**Verificación de arranque nativo:** `npm run tauri dev` se ejecutó al cierre de la fase para comprobar que la ventana nativa compila y arranca con los nuevos comandos registrados; se cerró de forma controlada. Queda pendiente el recorrido interactivo manual completo con una imagen real (importar → procesar → reducir colores → lazo → seleccionar varios colores → eliminar en selección → undo/redo → lazo → origen/destino → unir → intercambiar dirección → undo/redo → comprobar indicador al cambiar un ajuste → bastidor) y `npm run tauri build`, ya que no es posible inspeccionar visualmente la ventana desde este entorno. Las comprobaciones de píxeles, máscara, paleta, preview, estados de UI y coordenadas se cubren con las pruebas unitarias descritas.
+Cobertura frontend añadida en Fase 1.4: dominio del documento vectorial (rutas `d` con orientación de límites compartidos, contornos con huecos, inversión exacta de curvas cúbicas, manijas por nodo, movimiento provisional de nodo que traslada manijas y afecta a ambas regiones, movimiento de manija compartida, descripción de componentes y mapeo escenario ↔ mm); store de vectorización (parámetros físicos de bastidor/diseño, petición sin bastidor rechazada, descarte de respuestas y errores obsoletos, errores comprensibles, consulta de entrada y bloqueos, recuperación del documento y `stale`, bloqueo de edición por obsolescencia o cambio de diseño, edición confirmada con limpieza de selección, `vector_stale` de Rust, deshacer/rehacer, selección/edición, cambio de origen con liberación); visor SVG (componentes y colores desde límites tipados, solo raster / solo vector / superposición con opacidad, nodos y manijas solo del componente seleccionado en modo edición, ocultación fuera de edición o con documento bloqueado, controles de zoom/ajuste/escala); vista (estado inicial y bloqueos, documento con visor/paleta/calidad, indicador de vectorización, avisos de raster o diseño cambiados con comparación y edición bloqueadas, selección con datos y acciones, error descartable, aviso de alfa parcial) y flujo de pasos actualizado a Imagen → Procesamiento → Bastidor → Vectorización.
+
+Cobertura frontend previa: catálogo de bastidores y compatibilidad; orden de favoritos; persistencia y rehidratación de favoritos; geometría de encaje y desbordamiento; formato de mm/cm; selector nativo (selección y cancelación); estado del proyecto (selección de bastidor, reinicio, petición de preview, descarte de respuestas obsoletas, errores, selección de región con tolerancia activa, trazos agrupados, eliminación de color con polígono y RGBA exacto, ausencia de preview ante cero coincidencias, errores, deshacer/rehacer y limpieza de historial al importar); identidad de color exacta, búsqueda de la muestra vigente, recuentos actualizados y habilitación de la acción; lógica del lazo (inicio, distancia mínima, validez/cierre, sustitución y mapeo con zoom/pan); panel Color (muestras seleccionables, recuentos, referencia seleccionada, acción explícita y estados deshabilitados); visor (canvas de resultado, comparador con etiquetas/recorte/rango, controles de zoom y porcentaje, pistas de herramienta, pincel, superposición del lazo, vista pixelada al conservar paleta); geometría del visor (encaje, zoom anclado al cursor, límites de pan, mapeo puntero→imagen con zoom y desplazamiento, escala del pincel); URLs de preview; selección múltiple y deselección de muestras sin modificadores, depuración tras actualizar la paleta, limpieza de selección, roles origen/destino, intercambio de dirección, conservación del lazo en las transiciones del panel Color, habilitación de eliminar y unir, envío de una sola llamada con polígono y colores/origen/destino exactos, actualización de paleta y estados tras eliminar o unir, ausencia de preview ante cero coincidencias, ciclo de vida del indicador de procesamiento (visible durante la solicitud vigente, oculto en éxito y error, respuestas y errores obsoletos no lo desactivan), indicador bajo el canvas con icono `LoaderCircle` y texto «Procesando imagen…».
+
+**Verificación de arranque nativo:** `npm run tauri dev` se ejecutó al cierre de la fase anterior para comprobar que la ventana nativa compila y arranca con los comandos registrados; se cerró de forma controlada. Queda pendiente el recorrido interactivo manual completo con una imagen real (importar → procesar → reducir colores → lazo → eliminar/unir → bastidor → vectorizar → comparar raster/vector → seleccionar región → mover nodo → suavizar curva → eliminar componente → undo/redo → volver a Procesamiento → cambiar raster y comprobar obsolescencia → volver a vectorizar) y `npm run tauri build`, ya que no es posible inspeccionar visualmente la ventana desde este entorno. Las comprobaciones de píxeles, máscara, paleta, preview, geometría vectorial, colores exactos, huecos, límites compartidos, áreas, edición, historial, estados de UI y coordenadas se cubren con las pruebas unitarias descritas.
 
 ## Limitaciones conocidas
 
@@ -316,16 +403,21 @@ Cobertura frontend: catálogo de bastidores y compatibilidad; orden de favoritos
 - La preview cuantizada usa vecino más cercano para no introducir colores ajenos a la paleta; al reducir mucho una imagen pueden perderse detalles de 1 px en la vista previa aunque el resultado completo los conserve. El visor desactiva la interpolación CSS en ese modo.
 - El protocolo local `stitch://` se sirve como `http://stitch.localhost` en Windows; el objetivo de la fase es Windows 10/11 y no se validó en macOS/Linux.
 - `src/styles/base.css` importa Albert Sans desde Google Fonts; sin conexión se usa la pila de respaldo del sistema.
-- Vectorización, contornos editables, puntadas, simulación y exportación PES no existen todavía y no se presentan como implementados.
+- El documento vectorial, su historial y el mapa de etiquetas de origen viven en memoria de la sesión: no se persisten ni se exportan a SVG/archivo.
+- La edición de nodos mueve un nodo o una manija por gesto; no hay selección múltiple de nodos, alineación, snapping ni eliminación de nodos. La simplificación manual de regiones y la reparación geométrica guiada no están implementadas: la validación detecta y advierte, y las ediciones inválidas se rechazan.
+- Los controles Bézier pueden sobresalir ligeramente del área del diseño (overshoot normal del ajuste de curvas); los nodos de anclaje sí quedan restringidos al área.
+- La comparación visual usa la preview raster de la misma revisión (≤ 1024 px de lado mayor) como referencia; la validación numérica de ida y vuelta se ejecuta a resolución completa en Rust.
+- La vectorización no se puede cancelar a mitad del cálculo en Rust: se descartan resultados obsoletos y el frontend evita solicitudes duplicadas. Cuando el raster o el diseño cambian, el documento queda obsoleto y la UI bloquea edición y comparación raster para no superponer revisiones distintas.
+- Puntadas, simulación y exportación PES no existen todavía y no se presentan como implementados.
 
 ## Impeccable y sistema visual
 
-- `PRODUCT.md`: verdad de producto actualizada con la eliminación múltiple, la unión dirigida de colores y el indicador de procesamiento.
-- `DESIGN.md` y `.impeccable/design.json`: sistema visual real (tokens, tipografía, layout, componentes y reglas), con `--ink-4` en `#6b6b74` para contraste AA y textos auxiliares mínimos de 12 px. `DESIGN.md` documenta la barra de herramientas, el visor, el indicador de procesamiento, la superposición del lazo y los controles de paleta/operaciones de color.
+- `PRODUCT.md`: verdad de producto actualizada a la Fase 1.4 (vectorización, documento editable y límites).
+- `DESIGN.md` y `.impeccable/design.json`: sistema visual real (tokens, tipografía, layout, componentes y reglas), con `--ink-4` en `#6b6b74` para contraste AA y textos auxiliares mínimos de 12 px. `DESIGN.md` documenta la barra de herramientas, el visor, el indicador de procesamiento, la superposición del lazo, los controles de paleta/operaciones de color y los componentes de la pantalla de vectorización.
 - `.impeccable/config.json`: configuración local mínima.
-- `.impeccable/surfaces/new-project-flow.md`: brief de superficie actualizado al flujo y editor actuales, incluidas las operaciones de color y el indicador.
-- Se reutilizaron `src/styles/base.css`, `app-shell.css` y `content-gutters.css` sin duplicar reglas ni crear un sistema paralelo; los estilos de herramientas, lazo, pincel, zoom, paleta seleccionable, operaciones de color, indicador de procesamiento y grupos del panel Fondo viven en `src/features/image-processing/processing.css` y usan los tokens existentes.
-- El detector de Impeccable se ejecutó sobre `src` en fases anteriores (avisos preexistentes en `hoop.css`, `main.tsx` y `base.css` fuera de esta tarea). En esta entrega, `impeccable.cmd detect --json` sobre `ProcessingStepPage.tsx`, `PreviewCompare.tsx`, `ColorPanel.tsx`, `processing.css` y `colorSelection.ts` devolvió `[]` (sin hallazgos). Las reglas que requieren página parseada del editor con imagen importada siguen pendientes de validación visual manual en la ventana nativa; el marcado y los tokens se reutilizan del sistema existente.
+- `.impeccable/surfaces/new-project-flow.md`: brief de superficie actualizado al flujo de cuatro pasos y al editor vectorial.
+- Se reutilizaron `src/styles/base.css`, `app-shell.css` y `content-gutters.css` sin duplicar reglas ni crear un sistema paralelo; los estilos de herramientas, lazo, pincel, zoom, paleta seleccionable, operaciones de color e indicador de procesamiento viven en `src/features/image-processing/processing.css`, y los del visor vectorial, editor de nodos y paneles de vectorización en `src/features/vectorization/vectorization.css`, siempre con los tokens existentes.
+- El detector de Impeccable se ejecutó sobre `src` en fases anteriores (avisos preexistentes en `hoop.css`, `main.tsx` y `base.css` fuera de esta tarea). En esta entrega, `impeccable.cmd detect src/features/vectorization` devolvió 0 anti-patrones tras corregir dos avisos de tokens (color literal sustituido por `var(--accent)` y radio de muestra por `var(--r-pill)`). Las reglas que requieren página parseada siguen pendientes de validación visual manual en la ventana nativa; el marcado y los tokens se reutilizan del sistema existente.
 
 ## Referencias
 
@@ -335,5 +427,7 @@ Cobertura frontend: catálogo de bastidores y compatibilidad; orden de favoritos
 - Tauri Commands: <https://v2.tauri.app/develop/calling-rust/>
 - `image`: <https://docs.rs/image/latest/image/>
 - `libimgquant`: <https://docs.rs/libimgquant/latest/libimgquant/>
+- `vtracer` 1.0: <https://docs.rs/vtracer/latest/vtracer/>
+- `clipper2-rust` 2.0: <https://docs.rs/clipper2-rust/latest/clipper2_rust/>
 
 

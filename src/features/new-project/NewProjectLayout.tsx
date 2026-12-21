@@ -12,6 +12,8 @@ import "./new-project.css";
 export default function NewProjectLayout() {
   const location = useLocation();
   const hasSource = useProjectStore((state) => state.source !== null);
+  const hasHoop = useProjectStore((state) => state.selectedHoopId !== null);
+  const hasDesignSize = useProjectStore((state) => state.designSize !== null);
 
   const currentStepId = NEW_PROJECT_STEPS.find((step) =>
     location.pathname.startsWith(step.path),
@@ -19,6 +21,7 @@ export default function NewProjectLayout() {
 
   const isStepAvailable = (stepId: NewProjectStepId) => {
     if (stepId === "import") return true;
+    if (stepId === "vectorization") return hasSource && hasHoop && hasDesignSize;
     return hasSource;
   };
 

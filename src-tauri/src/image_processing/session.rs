@@ -17,6 +17,18 @@ use crate::image_processing::mask::{CorrectionMask, EDIT_ERASE, select_region_in
 use crate::image_processing::pipeline::{
     ImageProcessingSettings, QuantizedBase, build_quantized_base, prepare_base_image,
 };
+use crate::image_processing::quantize::PaletteEntry;
+
+/// Resultado procesado completo a resolución original que se conserva en
+/// memoria para la vectorización y para detectar revisiones obsoletas.
+pub struct ProcessedResultSnapshot {
+    pub image: Arc<RgbaImage>,
+    pub palette: Arc<Vec<PaletteEntry>>,
+    pub color_reduction_enabled: bool,
+    pub has_transparency: bool,
+    pub width: u32,
+    pub height: u32,
+}
 
 /// Variante de vista previa servida al WebView.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +61,8 @@ struct StoredImage {
     base_cache: Option<BaseCacheEntry>,
     original_preview_png: Arc<Vec<u8>>,
     result_preview_png: Arc<Vec<u8>>,
+    /// Resultado final a resolución completa tras todas las operaciones.
+    processed_result: Option<Arc<ProcessedResultSnapshot>>,
     revision: u64,
     last_request_id: u32,
 }
@@ -115,12 +129,30 @@ impl ImageStore {
                 base_cache: None,
                 original_preview_png: Arc::clone(&preview),
                 result_preview_png: preview,
+                processed_result: None,
                 revision: 0,
                 last_request_id: 0,
             },
         );
 
         source_id
+    }
+
+    /// Revisión actual del resultado procesado de un origen.
+    pub fn current_revision(&self, source_id: &str) -> Option<u64> {
+        self.lock_images()
+            .get(source_id)
+            .map(|stored| stored.revision)
+    }
+
+    /// Resultado procesado completo en memoria y su revisión.
+    pub fn processed_result(&self, source_id: &str) -> Option<(Arc<ProcessedResultSnapshot>, u64)> {
+        self.lock_images().get(source_id).and_then(|stored| {
+            stored
+                .processed_result
+                .as_ref()
+                .map(|result| (Arc::clone(result), stored.revision))
+        })
     }
 
     /// Devuelve la imagen original inmutable, compartida por `Arc`.
@@ -432,12 +464,14 @@ impl ImageStore {
             })
     }
 
-    /// Actualiza la vista previa del resultado si la petición es la más reciente.
+    /// Actualiza la vista previa y el resultado completo si la petición es la
+    /// más reciente. Un resultado obsoleto no reemplaza nada.
     pub fn apply_result(
         &self,
         source_id: &str,
         request_id: u32,
         preview_png: Vec<u8>,
+        processed_result: Option<ProcessedResultSnapshot>,
     ) -> Option<AppliedResult> {
         let mut images = self.lock_images();
         let stored = images.get_mut(source_id)?;
@@ -445,6 +479,9 @@ impl ImageStore {
         if request_id >= stored.last_request_id {
             stored.last_request_id = request_id;
             stored.result_preview_png = Arc::new(preview_png);
+            if let Some(result) = processed_result {
+                stored.processed_result = Some(Arc::new(result));
+            }
             stored.revision = stored.revision.saturating_add(1);
             Some(AppliedResult {
                 applied: true,
