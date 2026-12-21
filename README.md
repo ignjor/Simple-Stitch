@@ -1,4 +1,11 @@
-# Simple Stitch
+<p align="center">
+  <picture>
+    <img alt="Logo de la app" src="public/favicon.ico" width="70">
+  </picture>
+</p>
+
+# Simple Stitch 
+
 
 Aplicación de escritorio local para Windows 10/11 que prepara imágenes destinadas a bordado en máquinas Brother **Innov-is PE460L** y **BP1430L**. Esta entrega cubre la ventana de inicio, la creación de un proyecto mediante importación de imagen, el procesamiento no destructivo de la imagen (incluida la eliminación selectiva de colores con lazo) y la selección de un área de bastidor con favoritos persistentes.
 
