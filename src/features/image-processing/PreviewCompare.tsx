@@ -9,6 +9,7 @@ import { ZoomIn, ZoomOut } from "lucide-react";
 
 import type { EditStrokeTool } from "../../types/image";
 import type { NormalizedPoint } from "../../utils/geometry";
+import { appendLassoPoint, beginLasso, finishLasso } from "../../utils/lasso";
 import {
   ZOOM_BUTTON_STEP,
   ZOOM_MAX,
@@ -30,7 +31,7 @@ import {
 import "./processing.css";
 
 export type PreviewViewMode = "compare" | "result" | "original";
-export type CanvasTool = "pan" | "region" | "erase" | "restore";
+export type CanvasTool = "pan" | "region" | "lasso" | "erase" | "restore";
 
 interface PreviewCompareProps {
   originalUrl: string;
@@ -49,6 +50,10 @@ interface PreviewCompareProps {
   brushSize?: number;
   onRegionSelect?: (point: NormalizedPoint) => void;
   onStrokeCommit?: (tool: EditStrokeTool, points: NormalizedPoint[]) => void;
+  /** Selección activa del lazo en coordenadas normalizadas. */
+  lassoSelection?: NormalizedPoint[] | null;
+  /** Se invoca una sola vez al cerrar un lazo válido con el puntero. */
+  onLassoComplete?: (points: NormalizedPoint[]) => void;
   /** Muestra el resultado sin interpolación visual para conservar la paleta. */
   preservePaletteColors?: boolean;
   /** Cambia cuando una edición falla para descartar el trazo provisional. */
@@ -76,6 +81,7 @@ type Interaction =
       points: NormalizedPoint[];
       lastPreviewPoint: { x: number; y: number };
     }
+  | { kind: "lasso"; pointerId: number; points: NormalizedPoint[] }
   | { kind: "divider"; pointerId: number };
 
 interface StageMetrics {
@@ -116,6 +122,8 @@ export default function PreviewCompare({
   brushSize = 24,
   onRegionSelect,
   onStrokeCommit,
+  lassoSelection = null,
+  onLassoComplete,
   preservePaletteColors = false,
   resetSignal = 0,
 }: PreviewCompareProps) {
@@ -131,6 +139,7 @@ export default function PreviewCompare({
   const [stageSize, setStageSize] = useState<StageSize>({ width: 0, height: 0 });
   const [viewport, setViewport] = useState<ViewportState>(fitViewport);
   const [isPanning, setIsPanning] = useState(false);
+  const [draftLasso, setDraftLasso] = useState<NormalizedPoint[] | null>(null);
 
   const viewportRef = useRef(viewport);
   viewportRef.current = viewport;
@@ -487,6 +496,29 @@ export default function PreviewCompare({
     }
 
     if (
+      activeTool === "lasso" &&
+      viewMode !== "original" &&
+      onLassoComplete
+    ) {
+      const point = mapStagePointToImageNormalized(
+        stageX,
+        stageY,
+        metrics.layout,
+      );
+      if (!point) return;
+      event.preventDefault();
+      stage.setPointerCapture(event.pointerId);
+      const points = beginLasso(point);
+      interactionRef.current = {
+        kind: "lasso",
+        pointerId: event.pointerId,
+        points,
+      };
+      setDraftLasso(points);
+      return;
+    }
+
+    if (
       (activeTool === "erase" || activeTool === "restore") &&
       viewMode !== "original" &&
       onStrokeCommit
@@ -552,6 +584,21 @@ export default function PreviewCompare({
       stageY,
       metrics.layout,
     );
+
+    if (interaction.kind === "lasso") {
+      const next = appendLassoPoint(
+        interaction.points,
+        point,
+        imageWidth,
+        imageHeight,
+      );
+      if (next !== interaction.points) {
+        interaction.points = next;
+        setDraftLasso(next);
+      }
+      return;
+    }
+
     const last = interaction.points[interaction.points.length - 1];
     const distancePx = Math.hypot(
       (point.x - last.x) * imageWidth,
@@ -591,6 +638,28 @@ export default function PreviewCompare({
         return;
       }
       onStrokeCommit?.(interaction.tool, interaction.points);
+      return;
+    }
+    if (interaction.kind === "lasso") {
+      if (cancelled) {
+        setDraftLasso(null);
+        return;
+      }
+      const metrics = getStageMetrics();
+      let points = interaction.points;
+      if (metrics) {
+        const point = clampStagePointToImageNormalized(
+          event.clientX - metrics.rect.left,
+          event.clientY - metrics.rect.top,
+          metrics.layout,
+        );
+        points = appendLassoPoint(points, point, imageWidth, imageHeight);
+      }
+      const polygon = finishLasso(points);
+      setDraftLasso(null);
+      if (polygon) {
+        onLassoComplete?.(polygon);
+      }
     }
   }
 
@@ -609,6 +678,15 @@ export default function PreviewCompare({
   const sceneLayout = layout ?? { left: 0, top: 0, width: 0, height: 0 };
   const showOriginal = viewMode === "compare" || viewMode === "original";
   const isBrushTool = activeTool === "erase" || activeTool === "restore";
+  const lassoPoints = draftLasso ?? lassoSelection;
+  const lassoPointsAttribute = lassoPoints
+    ? lassoPoints
+        .map(
+          (point) =>
+            `${(point.x * sceneLayout.width).toFixed(2)},${(point.y * sceneLayout.height).toFixed(2)}`,
+        )
+        .join(" ")
+    : "";
   const stageClassName = [
     "preview-compare",
     "checkerboard",
@@ -616,6 +694,7 @@ export default function PreviewCompare({
     !isSampling && activeTool === "pan" ? "is-pan-tool" : "",
     isPanning ? "is-panning" : "",
     !isSampling && activeTool === "region" ? "is-region-tool" : "",
+    !isSampling && activeTool === "lasso" ? "is-lasso-tool" : "",
     !isSampling && isBrushTool ? "is-brush-tool" : "",
   ]
     .filter(Boolean)
@@ -625,13 +704,17 @@ export default function PreviewCompare({
     ? "Haz clic sobre la imagen para tomar el color de fondo"
     : activeTool === "region"
       ? "Haz clic sobre una zona cerrada para hacerla transparente"
-      : activeTool === "erase"
-        ? "Pinta sobre la imagen para borrar; suelta para aplicar"
-        : activeTool === "restore"
-          ? "Pinta para recuperar los píxeles originales"
-          : viewport.zoom > 1
-            ? "Arrastra para desplazar la imagen"
-            : null;
+      : activeTool === "lasso"
+        ? draftLasso && draftLasso.length > 1
+          ? "Suelta para cerrar la selección"
+          : "Dibuja un lazo alrededor de la zona; suelta para cerrarlo"
+        : activeTool === "erase"
+          ? "Pinta sobre la imagen para borrar; suelta para aplicar"
+          : activeTool === "restore"
+            ? "Pinta para recuperar los píxeles originales"
+            : viewport.zoom > 1
+              ? "Arrastra para desplazar la imagen"
+              : null;
 
   const singleLabel =
     viewMode === "original"
@@ -682,6 +765,26 @@ export default function PreviewCompare({
                   : undefined
               }
             />
+          )}
+          {lassoPoints && lassoPoints.length > 1 && (
+            <svg
+              className="preview-lasso"
+              viewBox={`0 0 ${Math.max(1, sceneLayout.width)} ${Math.max(1, sceneLayout.height)}`}
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              {draftLasso ? (
+                <polyline
+                  className="preview-lasso__shape preview-lasso__shape--draft"
+                  points={lassoPointsAttribute}
+                />
+              ) : (
+                <polygon
+                  className="preview-lasso__shape"
+                  points={lassoPointsAttribute}
+                />
+              )}
+            </svg>
           )}
           {viewMode === "compare" && (
             <div

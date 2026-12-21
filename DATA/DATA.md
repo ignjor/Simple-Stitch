@@ -51,6 +51,7 @@ La primera entrega funcional comprende:
    - gestión/eliminación de fondo exterior;
    - selección de regiones interiores por semilla y tolerancia;
    - goma y restauración manuales sobre máscara editable;
+   - herramienta Lazo para eliminar un color exacto de la paleta solo dentro de una selección libre;
    - deshacer y rehacer ediciones;
    - zoom y desplazamiento del visor;
    - reducción de colores;
@@ -280,6 +281,19 @@ No prometer eliminación semántica perfecta de fondos complejos. Para fondos fo
 - El visor muestra la transparencia sobre tablero y una previsualización provisional del trazo mientras se arrastra.
 - Deshacer y rehacer cubren selecciones de región, trazos de goma y trazos de restauración. El historial almacena deltas de píxeles (índice, estado anterior y posterior), no copias completas de la imagen ni de la máscara; una operación nueva tras deshacer descarta la rama de rehacer.
 
+#### 5.2.3 Eliminación selectiva de un color dentro de un lazo
+
+Permite limpiar bordes, detalles o componentes de un color de la paleta únicamente dentro de una zona delimitada por el usuario, sin afectar otras apariciones del mismo color en el resto del diseño.
+
+- **Selección:** herramienta Lazo independiente en el editor de Procesamiento. Se dibuja libremente con el puntero; al soltar se cierra el polígono. La selección activa se muestra con contorno y relleno discreto, se puede limpiar o sustituir por un lazo nuevo, y no genera historial por sí misma. Se conserva tras aplicar una eliminación para poder eliminar otros colores dentro de la misma zona.
+- **Coordenadas:** los puntos del lazo se capturan en el frontend y se envían una sola vez al ejecutar la acción, como polígono en coordenadas normalizadas 0..1. Se reutiliza la matemática de `viewport.ts`; el contorno visual coincide con la imagen en cualquier zoom, pan, tamaño de visor o dimensiones originales.
+- **Integración con la paleta:** cada muestra de la paleta se puede seleccionar (con referencia del color y recuento de píxeles). La acción explícita «Eliminar color en selección» permanece deshabilitada si no hay cuantización/paleta, lazo válido o color seleccionado. Hacer clic en una muestra no elimina nada por sí solo.
+- **Regla de eliminación:** el motor recibe el polígono y la identidad RGBA exacta del color de la paleta. Recorre solo el rectángulo envolvente y considera píxeles cuyo centro cae dentro del polígono (regla par-impar; bordes y vértices incluidos). Solo vuelve transparentes los píxeles visibles cuyo RGBA coincide exactamente; no usa tolerancia difusa ni aproxima colores parecidos y no altera píxeles ya transparentes.
+- **Aislamiento espacial:** la operación incluye su propio polígono; nunca elimina un color globalmente. Los demás colores dentro del lazo y las apariciones del mismo color fuera del lazo permanecen intactos.
+- **Persistencia y reprocesado:** las operaciones se guardan de forma semántica y compacta como polígono normalizado + color RGBA exacto, no como copias RGBA. El resultado cuantizado base se mantiene separado de las eliminaciones locales; al reprocesar por cambios de ajustes o de cuantización se reconstruye la base y se reaplican las operaciones activas. Si el color exacto ya no existe en la nueva paleta, la operación no hace nada; si vuelve a producirse exactamente, se aplica de nuevo.
+- **Paleta y recuentos:** tras cada operación se recalculan los colores visibles reales y sus recuentos de píxeles. El color se conserva si sigue apareciendo fuera del lazo y se retira de la paleta si ya no tiene píxeles visibles.
+- **Historial:** la eliminación se integra en el mismo historial cronológico que goma, restauración y regiones, con operaciones semánticas compactas. Deshacer/rehacer la revierte o reaplica; una operación sin coincidencias no modifica la imagen ni añade historial.
+
 ### 5.3 Reducción de colores
 
 Objetivo: simplificar la imagen para facilitar la futura vectorización y la selección de hilos.
@@ -355,10 +369,12 @@ El pipeline es determinista y está documentado. Orden implementado en Fase 1.1:
 4. Aplicar ajustes tonales (brillo, contraste y saturación).
 5. Aplicar limpieza de ruido si se solicita.
 6. Aplicar definición de bordes si se solicita.
-7. Aplicar reducción de colores al final, si está activa, preservando alpha; la paleta y el recuento corresponden al resultado real.
-8. Generar una previsualización reducida para la interfaz: reescalado suave sin cuantización y vecino más cercano con cuantización; mismas dimensiones y encuadre para original y resultado.
+7. Aplicar reducción de colores al final, si está activa, preservando alpha; se obtiene una base cuantizada separada de las eliminaciones locales.
+8. Aplicar las eliminaciones selectivas de color por lazo activas (polígono normalizado + RGBA exacto) sobre una copia de la base cuantizada, en orden cronológico. Si la reducción de colores está desactivada no hay paleta cuantizada y las operaciones se conservan sin aplicarse hasta reactivarla.
+9. Recalcular la paleta visible real y el recuento de píxeles de cada color; retirar colores sin píxeles visibles.
+10. Generar una previsualización reducida para la interfaz: reescalado suave sin cuantización y vecino más cercano con cuantización; mismas dimensiones y encuadre para original y resultado.
 
-La máscara se aplica después del fondo exterior y antes de los ajustes para que cambiar color, tono o detalle nunca destruya las correcciones. El orden no debe variar de manera oculta y la imagen original nunca se modifica.
+La máscara se aplica después del fondo exterior y antes de los ajustes para que cambiar color, tono o detalle nunca destruya las correcciones. Las eliminaciones de color por lazo se aplican después de la cuantización y se conservan semánticamente para reaplicarse al reprocesar. El orden no debe variar de manera oculta y la imagen original nunca se modifica.
 
 ### 5.9 Estado de procesamiento
 
@@ -903,7 +919,9 @@ No documentar como implementada una funcionalidad que solo esté planificada.
 - Selección de región por semilla y tolerancia sobre la imagen base visible, con conectividad 4 y sin atravesar píxeles transparentes.
 - Visor con zoom/pan solo visual (100–800 % del encuadre ajustado) y coordenadas normalizadas para muestreo, selección y pincel.
 - Preview cuantizada fiel a la paleta mediante reescalado por vecino más cercano; sin interpolación CSS en ese modo.
-- Primera etapa (Fase 1.1) termina en procesamiento y elección de bastidor; vectorización y PES son fases posteriores.
+- Herramienta Lazo temporal en frontend para seleccionar un polígono libre; la eliminación de color se ejecuta por acción explícita y se guarda como operación semántica (polígono + RGBA exacto) en el historial compartido, nunca como copia RGBA.
+- El resultado cuantizado base se mantiene separado y cacheado por ajustes/versión de máscara; las eliminaciones locales se reaplican cuando se regenera la base. La paleta final se recalcula con recuentos reales por color.
+- Primera etapa (Fase 1.2) termina en procesamiento con lazo y elección de bastidor; vectorización y PES son fases posteriores.
 
 ### Pendientes que no deben resolverse inventando datos
 

@@ -8,7 +8,7 @@ use crate::image_processing::decode::load_image_file;
 use crate::image_processing::edits::StrokeTool;
 use crate::image_processing::error::ImageProcessingError;
 use crate::image_processing::pipeline::{
-    ImageProcessingSettings, process_image_with_mask as run_image_pipeline,
+    ImageProcessingSettings, process_from_base as run_image_pipeline_from_base,
 };
 use crate::image_processing::preview::{
     PREVIEW_MAX_DIMENSION, PreviewResampling, build_preview, build_preview_with,
@@ -17,7 +17,7 @@ use crate::image_processing::session::ImageStore;
 use crate::models::error_dto::CommandErrorDto;
 use crate::models::image_dto::{
     EditResultDto, ImageSourceDto, NormalizedPointDto, PaletteColorDto, ProcessResultDto,
-    SampledColorDto,
+    RgbaColorDto, SampledColorDto,
 };
 
 /// Inspecciona, valida y decodifica una imagen seleccionada por el usuario.
@@ -76,15 +76,21 @@ pub async fn process_image(
     request_id: u32,
     store: State<'_, ImageStore>,
 ) -> Result<ProcessResultDto, CommandErrorDto> {
-    let (original, mask) = store
-        .snapshot(&source_id)
+    let snapshot = store
+        .process_snapshot(&source_id, &settings)
+        .map_err(|error| {
+            eprintln!("[image] process failed code={}", error.code());
+            CommandErrorDto::from(error)
+        })?
         .ok_or_else(|| CommandErrorDto::from(ImageProcessingError::SourceNotFound))?;
 
     let started = Instant::now();
-    let processed = run_image_pipeline(&original, &settings, Some(&mask)).map_err(|error| {
-        eprintln!("[image] process failed code={}", error.code());
-        CommandErrorDto::from(error)
-    })?;
+    let processed =
+        run_image_pipeline_from_base(&snapshot.base, &settings, &snapshot.color_deletions)
+            .map_err(|error| {
+                eprintln!("[image] process failed code={}", error.code());
+                CommandErrorDto::from(error)
+            })?;
 
     // Una imagen cuantizada se reduce con vecino más cercano para que la vista
     // previa conserve exactamente los colores de la paleta del resultado real,
@@ -101,12 +107,12 @@ pub async fn process_image(
     let palette: Vec<PaletteColorDto> = processed
         .palette
         .iter()
-        .filter(|entry| entry[3] > 0)
         .map(|entry| PaletteColorDto {
-            r: entry[0],
-            g: entry[1],
-            b: entry[2],
-            a: entry[3],
+            r: entry.rgba[0],
+            g: entry.rgba[1],
+            b: entry.rgba[2],
+            a: entry.rgba[3],
+            pixel_count: entry.pixel_count,
         })
         .collect();
 
@@ -123,8 +129,8 @@ pub async fn process_image(
         request_id,
         revision: applied.revision,
         applied: applied.applied,
-        width: original.width(),
-        height: original.height(),
+        width: snapshot.base.image.width(),
+        height: snapshot.base.image.height(),
         preview_width,
         preview_height,
         has_transparency: processed.has_transparency,
@@ -198,6 +204,37 @@ pub async fn apply_edit_stroke(
         .ok_or_else(|| CommandErrorDto::from(ImageProcessingError::SourceNotFound))?;
     eprintln!(
         "[image] edit stroke changed_pixels={} can_undo={} can_redo={}",
+        outcome.changed_pixels, outcome.can_undo, outcome.can_redo
+    );
+    Ok(outcome.into())
+}
+
+/// Elimina un color exacto de la paleta cuantizada únicamente dentro del
+/// polígono del lazo. La operación se guarda de forma semántica en el
+/// historial y se reaplica al regenerar el resultado cuantizado.
+#[tauri::command]
+pub async fn delete_color_in_selection(
+    source_id: String,
+    polygon: Vec<NormalizedPointDto>,
+    color: RgbaColorDto,
+    settings: ImageProcessingSettings,
+    store: State<'_, ImageStore>,
+) -> Result<EditResultDto, CommandErrorDto> {
+    let points: Vec<(f32, f32)> = polygon
+        .into_iter()
+        .map(|point| (point.x, point.y))
+        .collect();
+    let outcome = store
+        .delete_color_in_selection(
+            &source_id,
+            &points,
+            [color.r, color.g, color.b, color.a],
+            &settings,
+        )
+        .map_err(CommandErrorDto::from)?
+        .ok_or_else(|| CommandErrorDto::from(ImageProcessingError::SourceNotFound))?;
+    eprintln!(
+        "[image] edit color deletion changed_pixels={} can_undo={} can_redo={}",
         outcome.changed_pixels, outcome.can_undo, outcome.can_redo
     );
     Ok(outcome.into())

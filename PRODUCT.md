@@ -12,9 +12,9 @@ Personas que preparan diseños para bordar en máquinas Brother (PE460L y BP1430
 
 ## Product Purpose
 
-Simple Stitch es una aplicación de escritorio local para preparar imágenes y convertirlas, en etapas posteriores, en diseños de bordado. La Fase 1.1 cubre la ventana de inicio, la creación de un proyecto mediante importación de imagen (PNG, JPG/JPEG, WebP estático), el procesamiento no destructivo de la imagen (fondo exterior, selección de regiones interiores, goma, restauración, deshacer/rehacer, zoom/pan, reducción de colores, brillo/contraste/saturación, ruido, definición de bordes y comparación original/resultado) y la selección de área de bastidor con favoritos persistentes. El orden del flujo es Imagen → Procesamiento → Bastidor, sin paso de selección de máquina.
+Simple Stitch es una aplicación de escritorio local para preparar imágenes y convertirlas, en etapas posteriores, en diseños de bordado. La Fase 1.2 cubre la ventana de inicio, la creación de un proyecto mediante importación de imagen (PNG, JPG/JPEG, WebP estático), el procesamiento no destructivo de la imagen (fondo exterior, selección de regiones interiores, goma, restauración, herramienta Lazo para eliminar un color exacto de la paleta solo dentro de una selección libre, deshacer/rehacer compartido, zoom/pan, reducción de colores con recuentos por color, brillo/contraste/saturación, ruido, definición de bordes y comparación original/resultado) y la selección de área de bastidor con favoritos persistentes. El orden del flujo es Imagen → Procesamiento → Bastidor, sin paso de selección de máquina.
 
-Éxito de esta etapa: el usuario puede importar un logotipo plano con letras O, A, B o R, eliminar el fondo exterior y las regiones interiores que decida, corregir imperfecciones con goma y restauración, reducir a dos o tres colores, obtener una vista previa fiel a la paleta y elegir un bastidor, todo sin modificar el original ni perder las ediciones al cambiar ajustes.
+Éxito de esta etapa: el usuario puede importar un logotipo plano con letras O, A, B o R, eliminar el fondo exterior y las regiones interiores que decida, encerrar una zona con el lazo y eliminar un color de la paleta únicamente dentro de ella sin tocar sus apariciones fuera, corregir imperfecciones con goma y restauración, reducir a dos o tres colores, ver recuentos reales por color y una vista previa fiel a la paleta, deshacer/rehacer y elegir un bastidor, todo sin modificar el original ni perder ediciones al cambiar ajustes.
 
 ## Positioning
 
@@ -36,14 +36,15 @@ Implementado en esta entrega (fuente: `DATA/DATA.md` y el prompt de Fase 1):
 - Flujo progresivo: importar imagen → procesar imagen → elegir bastidor, en la misma ventana.
 - Catálogo de áreas: 20 × 60, 30 × 50, 40 × 30, 100 × 100, 130 × 180 y 160 × 260 mm. No se ofrecen 170 × 100 mm como área continua ni 360 × 360 mm.
 - Favoritos de bastidores persistentes localmente, siempre mostrados primero; el resto mantiene orden estable.
-- Procesamiento de imagen real en Rust con pipeline determinista: decodificación RGBA, fondo exterior por flood fill desde bordes, selección de regiones interiores por semilla y tolerancia, máscara editable con goma y restauración, historial de deshacer/rehacer por deltas, ajustes tonales, reducción de ruido, definición de bordes, cuantización con paleta real y preview fiel a la paleta.
-- Visor en canvas con zoom (rueda y controles), pan, ajuste a ventana, porcentaje visible, pincel escalado a coordenadas reales y comparación sincronizada original/resultado con tablero de transparencia.
+- Procesamiento de imagen real en Rust con pipeline determinista: decodificación RGBA, fondo exterior por flood fill desde bordes, selección de regiones interiores por semilla y tolerancia, máscara editable con goma y restauración, herramienta Lazo con eliminación selectiva de un color exacto de la paleta dentro del polígono, historial cronológico compartido (deltas de máscara y operaciones semánticas de color), ajustes tonales, reducción de ruido, definición de bordes, cuantización con paleta y recuentos reales por color, y preview fiel a la paleta.
+- Visor en canvas con zoom (rueda y controles), pan, ajuste a ventana, porcentaje visible, pincel escalado a coordenadas reales, contorno/relleno discreto del lazo y comparación sincronizada original/resultado con tablero de transparencia.
 - Errores comprensibles en UI y notificaciones Sonner para operaciones relevantes.
 
 Restricciones confirmadas:
 
-- El archivo original nunca se modifica; los ajustes y la máscara operan sobre una copia RGBA derivada.
-- La máscara y el historial viven en memoria de la sesión y todavía no se persisten con el proyecto.
+- El archivo original nunca se modifica; los ajustes, la máscara y las eliminaciones locales de color operan sobre una copia derivada.
+- La selección del lazo es temporal; las operaciones de eliminación de color, la máscara y el historial viven en memoria de la sesión y todavía no se persisten con el proyecto.
+- La eliminación de color por lazo compara RGBA exacto de la paleta y solo afecta píxeles dentro del polígono; no usa tolerancia difusa ni aproximación semántica.
 - No se asume DPI físico ni márgenes de seguridad universales.
 - No se añaden backend remoto, Supabase, Firebase ni servicios cloud.
 - No se añaden React Konva, Redux, Axios, TanStack Query ni una biblioteca de componentes global.
@@ -66,8 +67,8 @@ Identidad "Simple Stitch". El sistema visual vigente vive en `src/styles/base.cs
 ## Product Principles
 
 1. Resultado antes que parámetros: valores iniciales razonables y controles avanzados sin saturar.
-2. Edición no destructiva: original inmutable, ajustes reversibles y correcciones manuales (regiones, goma, restauración) que sobreviven a los cambios de ajustes.
-3. Previsualización fiable: comparación real original/resultado con el mismo encuadre; con cuantización, la preview conserva solo los colores de la paleta.
+2. Edición no destructiva: original inmutable, ajustes reversibles y correcciones manuales (regiones, goma, restauración, eliminación de color por lazo) que sobreviven a los cambios de ajustes y se pueden deshacer/rehacer.
+3. Previsualización fiable: comparación real original/resultado con el mismo encuadre; con cuantización, la preview conserva solo los colores de la paleta y la paleta muestra recuentos reales.
 4. Unidades físicas claras: milímetros para diseño y bastidor; píxeles solo para imagen.
 5. Operaciones verificables: cada transformación importante tiene pruebas y comportamiento determinista.
 6. Compatibilidad demostrada: la compatibilidad no documentada se marca como no confirmada.

@@ -8,6 +8,7 @@
 pub mod adjustments;
 pub mod background;
 pub mod color;
+pub mod color_removal;
 pub mod decode;
 pub mod edges;
 pub mod edits;

@@ -30,7 +30,7 @@
 
 - Inicio: sin proyectos recientes (empty state honesto).
 - Importación: vacío, analizando, imagen válida con metadatos, cancelación sin error, error comprensible (corrupto, no compatible, demasiado grande).
-- Procesamiento: cargando resultado inicial, procesando, error inline, herramientas Mover/Región/Goma/Restaurar, tamaño de pincel, deshacer/rehacer habilitados según historial, zoom y pan con porcentaje, ajustes neutros, reducción de color con paleta, transparencia visible y comparación Original/Resultado.
+- Procesamiento: cargando resultado inicial, procesando, error inline, herramientas Mover/Región/Lazo/Goma/Restaurar, tamaño de pincel, limpiar lazo, deshacer/rehacer habilitados según historial, zoom y pan con porcentaje, ajustes neutros, reducción de color con paleta y recuentos por color, selección de color de paleta, acción explícita «Eliminar color en selección» con estados deshabilitados, superposición del lazo, transparencia visible y comparación Original/Resultado.
 - Bastidor: catálogo con favoritos primero, selección, ajuste de ancho/alto proporcional, advertencia de exceso.
 
 ## Constraints & open decisions
