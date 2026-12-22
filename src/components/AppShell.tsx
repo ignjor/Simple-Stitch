@@ -187,6 +187,12 @@ export default function AppShell() {
         <div className="shell__sidebar-footer">
           <div className="shell__status-text">
             <span>Desarrollado por Ignacio Jorquera</span>
+            <a
+              className="shell__contact-link"
+              href="mailto:ignaciojorqueradiaz.ij@gmail.com"
+            >
+              ignaciojorqueradiaz.ij@gmail.com
+            </a>
           </div>
         </div>
       </aside>

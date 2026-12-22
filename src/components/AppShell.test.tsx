@@ -96,5 +96,7 @@ describe("AppShell", () => {
     expect(html).toContain("Inicio");
     expect(html).toContain("Nuevo proyecto");
     expect(html).toContain("Desarrollado por Ignacio Jorquera");
+    expect(html).toContain('href="mailto:ignaciojorqueradiaz.ij@gmail.com"');
+    expect(html).toContain("Correo de contacto");
   });
 });

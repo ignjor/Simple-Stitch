@@ -355,10 +355,13 @@
 
 .shell__sidebar-footer {
     display: flex;
+    flex-direction: column;
     align-items: center;
-    gap: 9px;
+    justify-content: center;
+    width: 100%;
     margin-top: auto;
     padding: 12px 10px 4px;
+    overflow: hidden;
 }
 
 .shell__status-dot {
@@ -372,8 +375,11 @@
 .shell__status-text {
     display: flex;
     flex-direction: column;
-    gap: 1px;
-    min-width: 0;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+    min-width: 204px;
+    text-align: center;
 }
 
 .shell__status-text strong {
@@ -385,4 +391,19 @@
 .shell__status-text span {
     font-size: var(--fs-sm);
     color: var(--ink-4);
+    white-space: nowrap;
+}
+
+.shell__contact-link {
+    border-radius: var(--r-sm);
+    color: var(--accent);
+    font-size: var(--fs-sm);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    white-space: nowrap;
+    transition: color 0.14s ease;
+}
+
+.shell__contact-link:hover {
+    color: var(--accent-strong);
 }
