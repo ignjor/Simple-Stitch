@@ -68,10 +68,10 @@ impl Default for VectorizationOptions {
         Self {
             alpha_threshold: 128,
             fit_mode: FitModeChoice::Spline,
-            simplify_px: 1.5,
-            corner_threshold_deg: 60,
-            length_threshold_px: 4.0,
-            splice_threshold_deg: 45,
+            simplify_px: 0.4,
+            corner_threshold_deg: 75,
+            length_threshold_px: 2.5,
+            splice_threshold_deg: 65,
             max_iterations: 10,
         }
     }
