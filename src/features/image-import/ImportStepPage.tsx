@@ -12,7 +12,7 @@ import {
   formatFileSize,
   formatImageFormat,
 } from "../../utils/format";
-import "./import.css";
+import "../../styles/import.css";
 
 function describeTransparency(hasAlphaChannel: boolean, hasTransparentPixels: boolean) {
   if (hasTransparentPixels) return "Sí, con píxeles transparentes";
@@ -99,10 +99,6 @@ export default function ImportStepPage() {
               <FileImage size={18} aria-hidden="true" />
               <h2 className="import-empty__title">Selecciona una imagen para comenzar</h2>
             </div>
-            <p className="import-empty__text">
-              Límites: 4096 px
-              por lado, 12 megapíxeles y 64 MB.
-            </p>
             <button
               type="button"
               className="btn btn--primary"

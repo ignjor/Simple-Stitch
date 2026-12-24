@@ -7,7 +7,7 @@ import { useProjectStore } from "../../stores/projectStore";
 import { designSignature, useVectorStore } from "../../stores/vectorStore";
 import type { ControlSide, PointMm } from "../../types/vector";
 import VectorizationView from "./VectorizationView";
-import "./vectorization.css";
+import "../../styles/vectorization.css";
 
 function roundMm(value: number): number {
   return Math.round(value * 10000) / 10000;

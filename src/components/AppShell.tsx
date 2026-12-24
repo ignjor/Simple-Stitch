@@ -129,7 +129,7 @@ export default function AppShell() {
             aria-label="Expandir navegación"
             aria-expanded={false}
             aria-controls="main-navigation"
-            title="Expandir navegación"
+            title="Abrir Menú"
             onClick={() => setIsSidebarCollapsed(false)}
           >
             <span
@@ -141,6 +141,7 @@ export default function AppShell() {
             <span
               className="shell__brand-icon shell__brand-icon--menu"
               aria-hidden="true"
+              title="Abrir Menú"
             >
               <PanelLeftOpen size={17} />
             </span>
@@ -159,10 +160,9 @@ export default function AppShell() {
             aria-label={isDesktop ? "Contraer navegación" : "Cerrar navegación"}
             aria-expanded={isDesktop ? !isSidebarCollapsed : isNavOpen}
             aria-controls="main-navigation"
-            title={isDesktop ? "Contraer navegación" : "Cerrar navegación"}
+            title="Cerrar Menú"
             onClick={handleSidebarToggle}
           >
-
               <PanelLeftClose size={17} aria-hidden="true" />
           </button>
         </div>
