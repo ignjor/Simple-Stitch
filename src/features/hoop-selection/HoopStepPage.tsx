@@ -19,7 +19,7 @@ import {
 } from "../../utils/geometry";
 import DimensionField from "./DimensionField";
 import HoopPreview from "./HoopPreview";
-import "./hoop.css";
+import "../../styles/hoop.css";
 
 /**
  * Paso 3 del flujo: selección del área útil de bastidor y tamaño del diseño.

@@ -35,7 +35,7 @@ import {
   type ViewportState,
 } from "../../utils/viewport";
 import VectorEditorOverlay from "./VectorEditorOverlay";
-import "./vectorization.css";
+import "../../styles/vectorization.css";
 
 export type VectorViewMode = "raster" | "vector" | "overlay";
 

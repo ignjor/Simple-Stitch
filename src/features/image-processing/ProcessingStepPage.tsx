@@ -56,7 +56,7 @@ import PreviewCompare, {
   type PreviewViewMode,
 } from "./PreviewCompare";
 import { usePreviewRunner } from "./usePreviewRunner";
-import "./processing.css";
+import "../../styles/processing.css";
 
 type PanelTabId = "background" | "color" | "tone" | "detail";
 
@@ -693,14 +693,6 @@ export default function ProcessingStepPage() {
               />
             )}
           </div>
-
-          <p className="prep-panel__note">
-            Las eliminaciones, la goma y la restauración viven en una máscara
-            editable; cambiar color, tono o detalle no las destruye. Las
-            eliminaciones y uniones de color por lazo se aplican sobre el
-            resultado cuantizado y se conservan en el mismo historial. La imagen
-            original permanece intacta.
-          </p>
         </section>
       </div>
     </div>

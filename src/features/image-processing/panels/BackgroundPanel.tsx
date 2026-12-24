@@ -179,10 +179,6 @@ export default function BackgroundPanel({
         hint="Se aplica al fondo exterior y a la selección de regiones: cuanto mayor es, más colores cercanos entran en la región."
       />
 
-      <p className="field__hint">
-        No realiza segmentación semántica de fondos complejos (fotografías,
-        cabello o degradados amplios).
-      </p>
     </div>
   );
 }

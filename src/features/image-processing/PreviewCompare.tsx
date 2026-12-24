@@ -28,7 +28,7 @@ import {
   type StageSize,
   type ViewportState,
 } from "../../utils/viewport";
-import "./processing.css";
+import "../../styles/processing.css";
 
 export type PreviewViewMode = "compare" | "result" | "original";
 export type CanvasTool = "pan" | "region" | "lasso" | "erase" | "restore";
@@ -896,25 +896,6 @@ export default function PreviewCompare({
           </>
         )}
       </div>
-
-      {viewMode === "compare" && (
-        <div className="preview-compare__control">
-          <label className="field__label" htmlFor="compare-range">
-            Posición del comparador
-          </label>
-          <input
-            id="compare-range"
-            className="slider"
-            type="range"
-            min={0}
-            max={100}
-            step={1}
-            value={comparePercent}
-            aria-valuetext={`${comparePercent}% de la vista muestra la imagen original`}
-            onChange={(event) => onComparePercentChange(Number(event.target.value))}
-          />
-        </div>
-      )}
     </div>
   );
 }

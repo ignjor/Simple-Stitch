@@ -14,7 +14,7 @@ import type {
 import { formatArea, formatDimensionsPx } from "../../utils/format";
 import VectorPanel from "./VectorPanel";
 import VectorStage, { type VectorViewMode } from "./VectorStage";
-import "./vectorization.css";
+import "../../styles/vectorization.css";
 
 const VIEW_MODES: Array<{ id: VectorViewMode; label: string }> = [
   { id: "vector", label: "Vector" },

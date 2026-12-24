@@ -3,7 +3,7 @@
    --------------------------------------------------------- */
 .shell {
     display: grid;
-    grid-template-columns: 248px minmax(0, 1fr);
+    grid-template-columns: 225px minmax(0, 1fr);
     min-height: 100dvh;
     transition: grid-template-columns 0.18s ease;
 }

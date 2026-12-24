@@ -2,7 +2,7 @@ import { Link, Outlet, useLocation } from "react-router";
 
 import { useProjectStore } from "../../stores/projectStore";
 import { NEW_PROJECT_STEPS, type NewProjectStepId } from "./steps";
-import "./new-project.css";
+import "../../styles/new-project.css";
 
 /**
  * Layout del flujo de nuevo proyecto: indicador de pasos y salida a
